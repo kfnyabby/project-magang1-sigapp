@@ -1,0 +1,90 @@
+<?php
+
+use App\Http\Controllers\AuditLogController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\ExportController;
+use App\Http\Controllers\ImportController;
+use App\Http\Controllers\KelompokTagihanController;
+use App\Http\Controllers\KunjunganController;
+use App\Http\Controllers\MasterDataController;
+use App\Http\Controllers\UserController;
+use App\Http\Middleware\EnsureAdminPic;
+use App\Http\Middleware\EnsureUserIsActive;
+use Illuminate\Support\Facades\Route;
+
+/*
+|--------------------------------------------------------------------------
+| SIGAPP API Routes
+|--------------------------------------------------------------------------
+*/
+
+// Auth Unprotected
+Route::prefix('auth')->group(function () {
+    Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
+});
+
+// Protected API Routes
+Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function () {
+    // Auth Protected
+    Route::prefix('auth')->group(function () {
+        Route::get('me', [AuthController::class, 'me']);
+        Route::post('logout', [AuthController::class, 'logout']);
+    });
+
+    // Master Data (Read: All Users)
+    Route::get('master/{resource}', [MasterDataController::class, 'index']);
+
+    // NUHA Import
+    Route::prefix('imports')->group(function () {
+        Route::post('preview', [ImportController::class, 'preview']);
+        Route::post('/', [ImportController::class, 'confirm']);
+        Route::get('/', [ImportController::class, 'history']);
+    });
+
+    // Kunjungan Kasus
+    Route::prefix('kunjungan')->group(function () {
+        Route::get('/', [KunjunganController::class, 'index']);
+        Route::get('{id}', [KunjunganController::class, 'show']);
+        Route::patch('{id}', [KunjunganController::class, 'update']);
+        Route::get('{id}/riwayat-pasien', [KunjunganController::class, 'riwayatPasien']);
+    });
+
+    // Kelompok Tagihan
+    Route::prefix('kelompok-tagihan')->group(function () {
+        Route::post('/', [KelompokTagihanController::class, 'store']);
+        Route::get('{id}', [KelompokTagihanController::class, 'show']);
+        Route::patch('{id}', [KelompokTagihanController::class, 'update']);
+        Route::delete('{id}', [KelompokTagihanController::class, 'destroy']);
+    });
+
+    // Phase 2: Saran Fragmentasi
+    Route::get('saran-fragmentasi', [KelompokTagihanController::class, 'saranFragmentasi']);
+
+    // Dashboard
+    Route::prefix('dashboard')->group(function () {
+        Route::get('ringkasan', [DashboardController::class, 'ringkasan']);
+        Route::get('tren', [DashboardController::class, 'tren']);
+    });
+
+    // Export Excel
+    Route::get('export/kunjungan', [ExportController::class, 'exportKunjungan']);
+
+    // Admin PIC Restricted Routes
+    Route::middleware(EnsureAdminPic::class)->group(function () {
+        // User Management
+        Route::prefix('users')->group(function () {
+            Route::get('/', [UserController::class, 'index']);
+            Route::post('/', [UserController::class, 'store']);
+            Route::patch('{id}', [UserController::class, 'update']);
+            Route::patch('{id}/status', [UserController::class, 'updateStatus']);
+        });
+
+        // Master Data (Write: Admin PIC Only)
+        Route::post('master/{resource}', [MasterDataController::class, 'store']);
+        Route::patch('master/{resource}/{id}', [MasterDataController::class, 'update']);
+
+        // Audit Log
+        Route::get('audit-log', [AuditLogController::class, 'index']);
+    });
+});
