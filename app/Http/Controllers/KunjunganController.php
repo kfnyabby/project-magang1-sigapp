@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Resources\KunjunganResource;
 use App\Models\AuditLog;
 use App\Models\Kunjungan;
+use App\Models\SubKategori;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,42 +19,23 @@ class KunjunganController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = Kunjungan::with([
-            'jenisLayanan:id,nama',
+            'jenisLayanan:id,nama,exclude_fragmentasi',
             'potensiPending:id,nama',
+            'subKategori:id,nama',
             'statusKendala:id,nama',
             'statusKlaim:id,nama',
             'pic:id,name',
-        ])->filter($request);
+            'sepOverrideOleh:id,name',
+        ])
+            ->withSepBersamaCount()
+            ->filter($request);
 
         $perPage = (int) $request->query('per_page', 50);
         $perPage = max(1, min(100, $perPage));
         $paginator = $query->orderBy('tgl_registrasi', 'desc')->paginate($perPage);
 
-        $formattedData = collect($paginator->items())->map(function ($k) {
-            return [
-                'id' => $k->id,
-                'id_kunjungan_simrs' => $k->id_kunjungan_simrs,
-                'tgl_registrasi' => $k->tgl_registrasi ? $k->tgl_registrasi->format('Y-m-d H:i') : null,
-                'no_rm' => $k->no_rm,
-                'nama_pasien' => $k->nama_pasien,
-                'jenis_layanan' => $k->jenisLayanan ? ['id' => $k->jenisLayanan->id, 'nama' => $k->jenisLayanan->nama] : null,
-                'no_sep' => $k->no_sep,
-                'sep_valid' => $k->sep_valid,
-                'potensi_pending' => $k->potensiPending ? ['id' => $k->potensiPending->id, 'nama' => $k->potensiPending->nama] : null,
-                'kendala' => $k->kendala,
-                'tindak_lanjut' => $k->tindak_lanjut,
-                'status_kendala' => $k->statusKendala ? ['id' => $k->statusKendala->id, 'nama' => $k->statusKendala->nama] : null,
-                'status_klaim' => $k->statusKlaim ? ['id' => $k->statusKlaim->id, 'nama' => $k->statusKlaim->nama] : null,
-                'pic' => $k->pic ? ['id' => $k->pic->id, 'name' => $k->pic->name] : null,
-                'kelompok_id' => $k->kelompok_id,
-                'peran_gabung' => $k->peran_gabung,
-                'tarif' => $k->tarif ? (float) $k->tarif : null,
-                'version' => $k->version,
-            ];
-        });
-
         return response()->json([
-            'data' => $formattedData,
+            'data' => KunjunganResource::collection($paginator->items()),
             'meta' => [
                 'current_page' => $paginator->currentPage(),
                 'per_page' => $paginator->perPage(),
@@ -67,13 +50,17 @@ class KunjunganController extends Controller
     public function show(int $id): JsonResponse
     {
         $k = Kunjungan::with([
-            'jenisLayanan:id,nama',
+            'jenisLayanan:id,nama,exclude_fragmentasi',
             'potensiPending:id,nama',
+            'subKategori:id,nama',
             'statusKendala:id,nama',
             'statusKlaim:id,nama',
             'pic:id,name',
+            'sepOverrideOleh:id,name',
             'kelompokTagihan.anggota',
-        ])->find($id);
+        ])
+            ->withSepBersamaCount()
+            ->find($id);
 
         if (! $k) {
             return response()->json([
@@ -81,26 +68,7 @@ class KunjunganController extends Controller
             ], 404);
         }
 
-        return response()->json([
-            'id' => $k->id,
-            'id_kunjungan_simrs' => $k->id_kunjungan_simrs,
-            'tgl_registrasi' => $k->tgl_registrasi ? $k->tgl_registrasi->format('Y-m-d H:i') : null,
-            'no_rm' => $k->no_rm,
-            'nama_pasien' => $k->nama_pasien,
-            'jenis_layanan' => $k->jenisLayanan ? ['id' => $k->jenisLayanan->id, 'nama' => $k->jenisLayanan->nama] : null,
-            'no_sep' => $k->no_sep,
-            'sep_valid' => $k->sep_valid,
-            'potensi_pending' => $k->potensiPending ? ['id' => $k->potensiPending->id, 'nama' => $k->potensiPending->nama] : null,
-            'kendala' => $k->kendala,
-            'tindak_lanjut' => $k->tindak_lanjut,
-            'status_kendala' => $k->statusKendala ? ['id' => $k->statusKendala->id, 'nama' => $k->statusKendala->nama] : null,
-            'status_klaim' => $k->statusKlaim ? ['id' => $k->statusKlaim->id, 'nama' => $k->statusKlaim->nama] : null,
-            'pic' => $k->pic ? ['id' => $k->pic->id, 'name' => $k->pic->name] : null,
-            'kelompok_id' => $k->kelompok_id,
-            'peran_gabung' => $k->peran_gabung,
-            'tarif' => $k->tarif ? (float) $k->tarif : null,
-            'version' => $k->version,
-        ]);
+        return response()->json(new KunjunganResource($k));
     }
 
     /**
@@ -118,16 +86,41 @@ class KunjunganController extends Controller
 
         if ($kunjungan->peran_gabung === 'digabung') {
             $errors = [];
-            if ($request->has('status_klaim_id')) {
+            if ($request->has('status_klaim_id') && (int) $request->input('status_klaim_id') !== (int) $kunjungan->status_klaim_id) {
                 $errors['status_klaim_id'] = ['Kunjungan sudah digabung. Ubah melalui kelompok tagihan.'];
             }
-            if ($request->has('potensi_pending_id')) {
+            if ($request->has('potensi_pending_id') && (int) $request->input('potensi_pending_id') !== (int) $kunjungan->potensi_pending_id) {
                 $errors['potensi_pending_id'] = ['Kunjungan sudah digabung. Ubah melalui kelompok tagihan.'];
+            }
+            if ($request->has('sub_kategori_id') && (int) $request->input('sub_kategori_id') !== (int) $kunjungan->sub_kategori_id) {
+                $errors['sub_kategori_id'] = ['Kunjungan sudah digabung. Ubah melalui kelompok tagihan.'];
             }
             if (! empty($errors)) {
                 return response()->json([
-                    'message' => 'The given data was invalid.',
+                    'message' => reset($errors)[0] ?? 'Data yang diberikan tidak valid.',
                     'errors' => $errors,
+                ], 422);
+            }
+        }
+
+        if ($kunjungan->peran_gabung === 'utama' && ! empty($kunjungan->kelompok_id)) {
+            $kelompok = \App\Models\KelompokTagihan::find($kunjungan->kelompok_id);
+            $kelompokKategoriId = $kelompok ? (int) $kelompok->potensi_pending_id : (int) $kunjungan->potensi_pending_id;
+
+            $errorsUtama = [];
+            if ($request->has('potensi_pending_id') && $request->input('potensi_pending_id') !== null && (int) $request->input('potensi_pending_id') !== $kelompokKategoriId) {
+                $errorsUtama['potensi_pending_id'] = ['Kunjungan utama tidak boleh mengubah kategori yang berbeda dari kelompok tagihan.'];
+            }
+            if ($request->has('sub_kategori_id') && $request->input('sub_kategori_id') !== null) {
+                $sub = SubKategori::find((int) $request->input('sub_kategori_id'));
+                if (! $sub || (int) $sub->potensi_pending_id !== $kelompokKategoriId) {
+                    $errorsUtama['sub_kategori_id'] = ['Sub-kategori bukan milik kategori kelompok tagihan.'];
+                }
+            }
+            if (! empty($errorsUtama)) {
+                return response()->json([
+                    'message' => reset($errorsUtama)[0] ?? 'Data yang diberikan tidak valid.',
+                    'errors' => $errorsUtama,
                 ], 422);
             }
         }
@@ -135,6 +128,7 @@ class KunjunganController extends Controller
         $rules = [
             'kendala' => ['nullable', 'string'],
             'tindak_lanjut' => ['nullable', 'string'],
+            'sub_kategori_id' => ['nullable', 'integer'],
             'pic_id' => ['nullable', 'exists:users,id'],
             'tarif' => ['nullable', 'numeric', 'min:0'],
             'version' => ['required', 'integer'],
@@ -172,10 +166,43 @@ class KunjunganController extends Controller
 
         $validated = $request->validate($rules, $messages);
 
+        // Validasi sub-kategori: harus aktif (kecuali nilai sama dengan yang tersimpan) dan milik potensi_pending_id yang berlaku
+        $effectivePotensiId = $request->has('potensi_pending_id')
+            ? $request->input('potensi_pending_id')
+            : $kunjungan->potensi_pending_id;
+
+        if ($request->has('sub_kategori_id') && $request->input('sub_kategori_id') !== null) {
+            $subId = (int) $request->input('sub_kategori_id');
+            $isSameAsCurrent = ($subId === (int) $kunjungan->sub_kategori_id);
+            $sub = SubKategori::find($subId);
+
+            $isSubActive = $sub && ($sub->is_active || $isSameAsCurrent);
+            $subBelongsToCategory = $sub && $effectivePotensiId && ((int) $sub->potensi_pending_id === (int) $effectivePotensiId);
+
+            if (! $sub || ! $subBelongsToCategory) {
+                return response()->json([
+                    'message' => 'The given data was invalid.',
+                    'errors' => [
+                        'sub_kategori_id' => ['Sub-kategori bukan milik kategori yang dipilih.'],
+                    ],
+                ], 422);
+            }
+
+            if (! $isSubActive) {
+                return response()->json([
+                    'message' => 'The given data was invalid.',
+                    'errors' => [
+                        'sub_kategori_id' => ['Sub-kategori tidak valid atau nonaktif.'],
+                    ],
+                ], 422);
+            }
+        }
+
         $v = (int) $validated['version'];
 
         $oldValues = [
             'potensi_pending_id' => $kunjungan->potensi_pending_id,
+            'sub_kategori_id' => $kunjungan->sub_kategori_id,
             'kendala' => $kunjungan->kendala,
             'tindak_lanjut' => $kunjungan->tindak_lanjut,
             'status_kendala_id' => $kunjungan->status_kendala_id,
@@ -205,6 +232,14 @@ class KunjunganController extends Controller
             $updateData['tarif'] = $validated['tarif'];
         }
 
+        // Jika kategori berubah dan sub_kategori_id tidak dikirim, sub_kategori dikosongkan
+        $potensiChanged = $request->has('potensi_pending_id') && (int) $request->input('potensi_pending_id') !== (int) $kunjungan->potensi_pending_id;
+        if ($potensiChanged && ! $request->has('sub_kategori_id')) {
+            $updateData['sub_kategori_id'] = null;
+        } elseif ($request->has('sub_kategori_id')) {
+            $updateData['sub_kategori_id'] = $request->input('sub_kategori_id');
+        }
+
         $updateData['pic_id'] = $validated['pic_id'] ?? $kunjungan->pic_id ?? $request->user()->id;
         $updateData['version'] = DB::raw('version + 1');
         $updateData['updated_at'] = now();
@@ -227,6 +262,7 @@ class KunjunganController extends Controller
             'nilai_lama' => $oldValues,
             'nilai_baru' => [
                 'potensi_pending_id' => $kunjungan->potensi_pending_id,
+                'sub_kategori_id' => $kunjungan->sub_kategori_id,
                 'kendala' => $kunjungan->kendala,
                 'tindak_lanjut' => $kunjungan->tindak_lanjut,
                 'status_kendala_id' => $kunjungan->status_kendala_id,
@@ -237,35 +273,169 @@ class KunjunganController extends Controller
             ],
         ]);
 
-        // Return updated resource
         $kunjungan->load([
-            'jenisLayanan:id,nama',
+            'jenisLayanan:id,nama,exclude_fragmentasi',
             'potensiPending:id,nama',
+            'subKategori:id,nama',
             'statusKendala:id,nama',
             'statusKlaim:id,nama',
             'pic:id,name',
+            'sepOverrideOleh:id,name',
+        ]);
+
+        return response()->json(new KunjunganResource($kunjungan));
+    }
+
+    /**
+     * Set SEP override (PIC / Admin PIC).
+     */
+    public function setSepOverride(Request $request, int $id): JsonResponse
+    {
+        $kunjungan = Kunjungan::find($id);
+
+        if (! $kunjungan) {
+            return response()->json([
+                'message' => 'Kunjungan tidak ditemukan.',
+            ], 404);
+        }
+
+        if ($kunjungan->sep_jenis === 'valid') {
+            return response()->json([
+                'message' => 'Override hanya diperbolehkan untuk SEP yang tidak valid atau rawat inap.',
+                'errors' => [
+                    'sep_jenis' => ['Override hanya diperbolehkan untuk SEP yang tidak valid atau rawat inap.'],
+                ],
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'status' => ['required', 'string', 'in:rawat_inap_dikecualikan,valid_manual'],
+            'alasan' => ['required', 'string', 'min:5'],
+            'version' => ['required', 'integer'],
+        ], [
+            'status.required' => 'Status override wajib diisi.',
+            'status.in' => 'Status override harus rawat_inap_dikecualikan atau valid_manual.',
+            'alasan.required' => 'Alasan wajib diisi.',
+            'alasan.min' => 'Alasan minimal 5 karakter.',
+            'version.required' => 'Versi wajib diisi.',
+        ]);
+
+        $v = (int) $validated['version'];
+        $now = now();
+
+        $affected = Kunjungan::where('id', $id)->where('version', $v)->update([
+            'sep_override_status' => $validated['status'],
+            'sep_override_alasan' => $validated['alasan'],
+            'sep_override_oleh' => $request->user()->id,
+            'sep_override_pada' => $now,
+            'version' => DB::raw('version + 1'),
+            'updated_at' => $now,
+        ]);
+
+        if (! $affected) {
+            return response()->json([
+                'message' => 'Data sudah diubah pengguna lain. Muat ulang sebelum menyimpan.',
+            ], 409);
+        }
+
+        $oldValues = [
+            'sep_override_status' => $kunjungan->sep_override_status,
+            'sep_override_alasan' => $kunjungan->sep_override_alasan,
+            'sep_override_oleh' => $kunjungan->sep_override_oleh,
+            'sep_override_pada' => $kunjungan->sep_override_pada?->toDateTimeString(),
+            'version' => $kunjungan->version,
+        ];
+
+        $kunjungan->refresh();
+
+        AuditLog::create([
+            'user_id' => $request->user()->id,
+            'entitas' => 'kunjungan',
+            'entitas_id' => $kunjungan->id,
+            'aksi' => 'sep_override',
+            'nilai_lama' => $oldValues,
+            'nilai_baru' => [
+                'sep_override_status' => $kunjungan->sep_override_status,
+                'sep_override_alasan' => $kunjungan->sep_override_alasan,
+                'sep_override_oleh' => $kunjungan->sep_override_oleh,
+                'sep_override_pada' => $kunjungan->sep_override_pada?->toDateTimeString(),
+                'version' => $kunjungan->version,
+            ],
         ]);
 
         return response()->json([
             'id' => $kunjungan->id,
-            'id_kunjungan_simrs' => $kunjungan->id_kunjungan_simrs,
-            'tgl_registrasi' => $kunjungan->tgl_registrasi ? $kunjungan->tgl_registrasi->format('Y-m-d H:i') : null,
-            'no_rm' => $kunjungan->no_rm,
-            'nama_pasien' => $kunjungan->nama_pasien,
-            'jenis_layanan' => $kunjungan->jenisLayanan ? ['id' => $kunjungan->jenisLayanan->id, 'nama' => $kunjungan->jenisLayanan->nama] : null,
-            'no_sep' => $kunjungan->no_sep,
-            'sep_valid' => $kunjungan->sep_valid,
-            'potensi_pending' => $kunjungan->potensiPending ? ['id' => $kunjungan->potensiPending->id, 'nama' => $kunjungan->potensiPending->nama] : null,
-            'kendala' => $kunjungan->kendala,
-            'tindak_lanjut' => $kunjungan->tindak_lanjut,
-            'status_kendala' => $kunjungan->statusKendala ? ['id' => $kunjungan->statusKendala->id, 'nama' => $kunjungan->statusKendala->nama] : null,
-            'status_klaim' => $kunjungan->statusKlaim ? ['id' => $kunjungan->statusKlaim->id, 'nama' => $kunjungan->statusKlaim->nama] : null,
-            'pic' => $kunjungan->pic ? ['id' => $kunjungan->pic->id, 'name' => $kunjungan->pic->name] : null,
-            'kelompok_id' => $kunjungan->kelompok_id,
-            'peran_gabung' => $kunjungan->peran_gabung,
-            'tarif' => $kunjungan->tarif ? (float) $kunjungan->tarif : null,
+            'sep_jenis' => $kunjungan->sep_jenis,
+            'sep_override' => [
+                'status' => $kunjungan->sep_override_status,
+                'alasan' => $kunjungan->sep_override_alasan,
+                'oleh' => $request->user()->name,
+                'pada' => $kunjungan->sep_override_pada->format('Y-m-d H:i:s'),
+            ],
             'version' => $kunjungan->version,
+        ], 200);
+    }
+
+    /**
+     * Remove SEP override (PIC / Admin PIC).
+     */
+    public function removeSepOverride(Request $request, int $id): JsonResponse
+    {
+        $kunjungan = Kunjungan::find($id);
+
+        if (! $kunjungan) {
+            return response()->json([
+                'message' => 'Kunjungan tidak ditemukan.',
+            ], 404);
+        }
+
+        $v = (int) $request->input('version', $kunjungan->version);
+        $now = now();
+
+        $affected = Kunjungan::where('id', $id)->where('version', $v)->update([
+            'sep_override_status' => null,
+            'sep_override_alasan' => null,
+            'sep_override_oleh' => null,
+            'sep_override_pada' => null,
+            'version' => DB::raw('version + 1'),
+            'updated_at' => $now,
         ]);
+
+        if (! $affected) {
+            return response()->json([
+                'message' => 'Data sudah diubah pengguna lain. Muat ulang sebelum menyimpan.',
+            ], 409);
+        }
+
+        $oldValues = [
+            'sep_override_status' => $kunjungan->sep_override_status,
+            'sep_override_alasan' => $kunjungan->sep_override_alasan,
+            'sep_override_oleh' => $kunjungan->sep_override_oleh,
+            'sep_override_pada' => $kunjungan->sep_override_pada?->toDateTimeString(),
+            'version' => $kunjungan->version,
+        ];
+
+        $kunjungan->refresh();
+
+        AuditLog::create([
+            'user_id' => $request->user()->id,
+            'entitas' => 'kunjungan',
+            'entitas_id' => $kunjungan->id,
+            'aksi' => 'sep_override',
+            'nilai_lama' => $oldValues,
+            'nilai_baru' => [
+                'sep_override_status' => null,
+                'sep_override_alasan' => null,
+                'sep_override_oleh' => null,
+                'sep_override_pada' => null,
+                'version' => $kunjungan->version,
+            ],
+        ]);
+
+        return response()->json([
+            'id' => $kunjungan->id,
+            'sep_override' => null,
+        ], 200);
     }
 
     /**

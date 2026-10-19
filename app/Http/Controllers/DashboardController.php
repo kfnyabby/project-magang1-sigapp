@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 class DashboardController extends Controller
 {
     /**
-     * Get dashboard summary aggregates.
+     * Get dashboard summary aggregates using portable SQL GROUP BY.
      */
     public function ringkasan(Request $request): JsonResponse
     {
@@ -21,57 +21,105 @@ class DashboardController extends Controller
             'tanggal_sampai' => ['nullable', 'date'],
         ]);
 
-        $query = Kunjungan::query();
+        $baseQuery = Kunjungan::query();
 
         if ($request->filled('bulan')) {
             $bulan = $request->query('bulan'); // e.g. 2026-10
             $start = Carbon::createFromFormat('Y-m', $bulan)->startOfMonth();
-            $query->whereBetween('tgl_registrasi', [$start, $start->copy()->endOfMonth()]);
+            $end = $start->copy()->endOfMonth();
+            $baseQuery->whereBetween('tgl_registrasi', [$start, $end]);
             $periode = $bulan;
         } elseif ($request->filled('tanggal_dari') || $request->filled('tanggal_sampai')) {
             if ($request->filled('tanggal_dari')) {
-                $query->whereDate('tgl_registrasi', '>=', $request->query('tanggal_dari'));
+                $baseQuery->whereDate('tgl_registrasi', '>=', $request->query('tanggal_dari'));
             }
             if ($request->filled('tanggal_sampai')) {
-                $query->whereDate('tgl_registrasi', '<=', $request->query('tanggal_sampai'));
+                $baseQuery->whereDate('tgl_registrasi', '<=', $request->query('tanggal_sampai'));
             }
             $periode = ($request->query('tanggal_dari') ?? '').' s/d '.($request->query('tanggal_sampai') ?? '');
         } else {
-            // Default current month
             $start = now()->startOfMonth();
-            $query->whereBetween('tgl_registrasi', [$start, $start->copy()->endOfMonth()]);
+            $end = $start->copy()->endOfMonth();
+            $baseQuery->whereBetween('tgl_registrasi', [$start, $end]);
             $periode = now()->format('Y-m');
         }
 
-        $allVisits = $query->with(['potensiPending', 'statusKlaim', 'jenisLayanan', 'pic'])->get();
+        // 1. Overall counts
+        $totalKunjungan = (clone $baseQuery)->count();
+        $totalKasusPending = (clone $baseQuery)->whereNotNull('potensi_pending_id')->count();
+        $totalDigabung = (clone $baseQuery)->where('peran_gabung', 'digabung')->count();
+        $belumDiisi = (clone $baseQuery)->where(function ($q) {
+            $q->whereNull('potensi_pending_id')->orWhereNull('status_klaim_id');
+        })->count();
 
-        $totalKunjungan = $allVisits->count();
-        $totalKasusPending = $allVisits->whereNotNull('potensi_pending_id')->count();
-        $totalDigabung = $allVisits->where('peran_gabung', 'digabung')->count();
-        $sepTidakValid = $allVisits->where('sep_valid', false)->count();
-        $belumDiisi = $allVisits->filter(fn ($v) => is_null($v->potensi_pending_id) || is_null($v->status_klaim_id))->count();
+        // 2. sep{valid, rawat_inap, tidak_valid} berdasarkan sep_efektif
+        $sepSql = Kunjungan::sepEfektifRawSql();
+        $sepCounts = (clone $baseQuery)
+            ->selectRaw("{$sepSql} as sep_efektif, count(*) as total")
+            ->groupByRaw($sepSql)
+            ->pluck('total', 'sep_efektif')
+            ->toArray();
 
-        // Breakdown per potensi pending
-        $perPotensiPending = $allVisits->whereNotNull('potensi_pending_id')
-            ->groupBy(fn ($v) => $v->potensiPending ? $v->potensiPending->nama : 'Lainnya')
-            ->map(fn ($group, $name) => ['nama' => $name, 'jumlah' => $group->count()])
+        $sep = [
+            'valid' => (int) ($sepCounts['valid'] ?? 0),
+            'rawat_inap' => (int) ($sepCounts['rawat_inap'] ?? 0),
+            'tidak_valid' => (int) ($sepCounts['tidak_valid'] ?? 0),
+        ];
+
+        // 3. Breakdown per_potensi_pending
+        $perPotensiPending = (clone $baseQuery)
+            ->join('potensi_pending', 'kunjungan.potensi_pending_id', '=', 'potensi_pending.id')
+            ->select('potensi_pending.nama', DB::raw('count(*) as jumlah'))
+            ->groupBy('potensi_pending.id', 'potensi_pending.nama')
+            ->orderBy('potensi_pending.nama', 'asc')
+            ->get()
+            ->map(fn ($r) => ['nama' => $r->nama, 'jumlah' => (int) $r->jumlah])
             ->values();
 
-        // Breakdown per status klaim
-        $perStatusKlaim = $allVisits->whereNotNull('status_klaim_id')
-            ->groupBy(fn ($v) => $v->statusKlaim ? $v->statusKlaim->nama : 'Lainnya')
-            ->map(fn ($group, $name) => ['nama' => $name, 'jumlah' => $group->count()])
+        // 4. Breakdown per_sub_kategori[{kategori, nama, jumlah}]
+        $perSubKategori = (clone $baseQuery)
+            ->join('sub_kategori', 'kunjungan.sub_kategori_id', '=', 'sub_kategori.id')
+            ->join('potensi_pending', 'sub_kategori.potensi_pending_id', '=', 'potensi_pending.id')
+            ->select('potensi_pending.nama as kategori', 'sub_kategori.nama as nama', DB::raw('count(*) as jumlah'))
+            ->groupBy('sub_kategori.id', 'sub_kategori.nama', 'potensi_pending.nama')
+            ->orderBy('potensi_pending.nama', 'asc')
+            ->orderBy('sub_kategori.nama', 'asc')
+            ->get()
+            ->map(fn ($r) => [
+                'kategori' => $r->kategori,
+                'nama' => $r->nama,
+                'jumlah' => (int) $r->jumlah,
+            ])
             ->values();
 
-        // Breakdown per jenis layanan
-        $perJenisLayanan = $allVisits->groupBy(fn ($v) => $v->jenisLayanan ? $v->jenisLayanan->nama : 'Lainnya')
-            ->map(fn ($group, $name) => ['nama' => $name, 'jumlah' => $group->count()])
+        // 5. Breakdown per_status_klaim
+        $perStatusKlaim = (clone $baseQuery)
+            ->join('status_klaim', 'kunjungan.status_klaim_id', '=', 'status_klaim.id')
+            ->select('status_klaim.nama', DB::raw('count(*) as jumlah'))
+            ->groupBy('status_klaim.id', 'status_klaim.nama')
+            ->orderBy('status_klaim.nama', 'asc')
+            ->get()
+            ->map(fn ($r) => ['nama' => $r->nama, 'jumlah' => (int) $r->jumlah])
             ->values();
 
-        // Breakdown per PIC
-        $perPic = $allVisits->whereNotNull('pic_id')
-            ->groupBy(fn ($v) => $v->pic ? $v->pic->name : 'Unassigned')
-            ->map(fn ($group, $name) => ['nama' => $name, 'jumlah' => $group->count()])
+        // 6. Breakdown per_jenis_layanan
+        $perJenisLayanan = (clone $baseQuery)
+            ->join('jenis_layanan', 'kunjungan.jenis_layanan_id', '=', 'jenis_layanan.id')
+            ->select('jenis_layanan.nama', DB::raw('count(*) as jumlah'))
+            ->groupBy('jenis_layanan.id', 'jenis_layanan.nama')
+            ->orderBy('jenis_layanan.nama', 'asc')
+            ->get()
+            ->map(fn ($r) => ['nama' => $r->nama, 'jumlah' => (int) $r->jumlah])
+            ->values();
+
+        // 7. Breakdown per_pic
+        $perPic = (clone $baseQuery)
+            ->join('users', 'kunjungan.pic_id', '=', 'users.id')
+            ->select('users.name as nama', DB::raw('count(*) as jumlah'))
+            ->groupBy('users.id', 'users.name')
+            ->orderBy('users.name', 'asc')
+            ->get()
+            ->map(fn ($r) => ['nama' => $r->nama, 'jumlah' => (int) $r->jumlah])
             ->values();
 
         return response()->json([
@@ -79,9 +127,10 @@ class DashboardController extends Controller
             'total_kunjungan' => $totalKunjungan,
             'total_kasus_pending' => $totalKasusPending,
             'total_digabung' => $totalDigabung,
-            'sep_tidak_valid' => $sepTidakValid,
+            'sep' => $sep,
             'belum_diisi' => $belumDiisi,
             'per_potensi_pending' => $perPotensiPending,
+            'per_sub_kategori' => $perSubKategori,
             'per_status_klaim' => $perStatusKlaim,
             'per_jenis_layanan' => $perJenisLayanan,
             'per_pic' => $perPic,
@@ -89,7 +138,7 @@ class DashboardController extends Controller
     }
 
     /**
-     * Get monthly trend breakdown graph data.
+     * Get monthly trend breakdown graph data using portable SQL GROUP BY.
      */
     public function tren(Request $request): JsonResponse
     {
@@ -99,7 +148,7 @@ class DashboardController extends Controller
             'sampai' => ['nullable', 'date_format:Y-m'],
         ]);
 
-        $query = Kunjungan::with(['potensiPending'])
+        $query = Kunjungan::query()
             ->whereNotNull('potensi_pending_id');
 
         if ($request->filled('bulan')) {
@@ -116,27 +165,17 @@ class DashboardController extends Controller
             }
         }
 
-        $visits = $query->get();
-
-        $grouped = $visits->groupBy(function ($v) {
-            $bulan = $v->tgl_registrasi ? $v->tgl_registrasi->format('Y-m') : 'unknown';
-            $namaPending = $v->potensiPending ? $v->potensiPending->nama : 'Lainnya';
-
-            return $bulan.'|'.$namaPending;
-        });
-
-        $data = [];
-        foreach ($grouped as $key => $items) {
-            [$bulan, $potensiPending] = explode('|', $key);
-            $data[] = [
-                'bulan' => $bulan,
-                'potensi_pending' => $potensiPending,
-                'jumlah' => $items->count(),
-            ];
-        }
-
-        // Sort by bulan
-        usort($data, fn ($a, $b) => strcmp($a['bulan'], $b['bulan']));
+        $data = $query->join('potensi_pending', 'kunjungan.potensi_pending_id', '=', 'potensi_pending.id')
+            ->selectRaw('substr(kunjungan.tgl_registrasi, 1, 7) as bulan, potensi_pending.nama as potensi_pending, count(*) as jumlah')
+            ->groupByRaw('substr(kunjungan.tgl_registrasi, 1, 7), potensi_pending.id, potensi_pending.nama')
+            ->orderByRaw('substr(kunjungan.tgl_registrasi, 1, 7) asc, potensi_pending.nama asc')
+            ->get()
+            ->map(fn ($r) => [
+                'bulan' => $r->bulan,
+                'potensi_pending' => $r->potensi_pending,
+                'jumlah' => (int) $r->jumlah,
+            ])
+            ->values();
 
         return response()->json([
             'data' => $data,

@@ -1,0 +1,89 @@
+<?php
+
+namespace App\Http\Resources;
+
+use App\Models\Kunjungan;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class KunjunganResource extends JsonResource
+{
+    /**
+     * Disable default wrapping of the outer resource array.
+     */
+    public static $wrap = null;
+    /**
+     * Transform the resource into an array.
+     *
+     * @return array<string, mixed>
+     */
+    public function toArray(Request $request): array
+    {
+        // sep_bersama: jumlah kunjungan dengan no_sep yang sama.
+        // Hanya dihitung bila sep_jenis valid, selainnya 1.
+        $jumlahKunjungan = 1;
+        if ($this->sep_jenis === 'valid' && ! empty($this->no_sep)) {
+            if (isset($this->sep_kunjungan_count)) {
+                $jumlahKunjungan = (int) $this->sep_kunjungan_count;
+            } else {
+                $jumlahKunjungan = Kunjungan::where('no_sep', $this->no_sep)->count();
+            }
+        }
+
+        $sepOverride = null;
+        if ($this->sep_override_status) {
+            $sepOverride = [
+                'status' => $this->sep_override_status,
+                'alasan' => $this->sep_override_alasan,
+                'oleh' => $this->sepOverrideOleh ? $this->sepOverrideOleh->name : null,
+                'pada' => $this->sep_override_pada ? $this->sep_override_pada->format('Y-m-d H:i:s') : null,
+            ];
+        }
+
+        return [
+            'id' => $this->id,
+            'id_kunjungan_simrs' => $this->id_kunjungan_simrs,
+            'tgl_registrasi' => $this->tgl_registrasi ? $this->tgl_registrasi->format('Y-m-d H:i') : null,
+            'no_rm' => $this->no_rm,
+            'nama_pasien' => $this->nama_pasien,
+            'jenis_layanan' => $this->jenisLayanan ? [
+                'id' => $this->jenisLayanan->id,
+                'nama' => $this->jenisLayanan->nama,
+                'exclude_fragmentasi' => (bool) $this->jenisLayanan->exclude_fragmentasi,
+            ] : null,
+            'no_sep' => $this->no_sep,
+            'sep_valid' => (bool) $this->sep_valid,
+            'sep_jenis' => $this->sep_jenis,
+            'sep_override' => $sepOverride,
+            'sep_bersama' => [
+                'jumlah_kunjungan' => $jumlahKunjungan,
+            ],
+            'potensi_pending' => $this->potensiPending ? [
+                'id' => $this->potensiPending->id,
+                'nama' => $this->potensiPending->nama,
+            ] : null,
+            'sub_kategori' => $this->subKategori ? [
+                'id' => $this->subKategori->id,
+                'nama' => $this->subKategori->nama,
+            ] : null,
+            'kendala' => $this->kendala,
+            'tindak_lanjut' => $this->tindak_lanjut,
+            'status_kendala' => $this->statusKendala ? [
+                'id' => $this->statusKendala->id,
+                'nama' => $this->statusKendala->nama,
+            ] : null,
+            'status_klaim' => $this->statusKlaim ? [
+                'id' => $this->statusKlaim->id,
+                'nama' => $this->statusKlaim->nama,
+            ] : null,
+            'pic' => $this->pic ? [
+                'id' => $this->pic->id,
+                'name' => $this->pic->name,
+            ] : null,
+            'kelompok_id' => $this->kelompok_id,
+            'peran_gabung' => $this->peran_gabung,
+            'tarif' => $this->tarif !== null ? (float) $this->tarif : null,
+            'version' => (int) $this->version,
+        ];
+    }
+}

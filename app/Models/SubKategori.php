@@ -16,6 +16,7 @@ class SubKategori extends Model
     protected $fillable = [
         'potensi_pending_id',
         'nama',
+        'kode',
         'is_active',
     ];
 

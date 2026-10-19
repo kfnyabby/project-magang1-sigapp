@@ -267,17 +267,24 @@ class SigappBackendTest extends TestCase
 
         $uploadedFile = new UploadedFile($filePath, 'DATA_NUHA.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
 
-        // 1. Preview (Row 3 deduplicated -> total rows = 3: row1, row2, row4. Row4 has invalid date -> jumlah_error = 1. Valid BPJS rows = 2: row1, row2)
+        // 1. Preview (total_baris = 4: row1, row2, row3 [duplikat], row4 [error date]. baris_error = 1. duplikat_dalam_file = 1. Valid BPJS rows = 2: row1, row2)
         $previewResp = $this->actingAs($this->picUser)->postJson('/api/imports/preview', [
             'file' => $uploadedFile,
         ]);
 
         $previewResp->assertStatus(200)
             ->assertJson([
-                'total_baris' => 3,
+                'total_baris' => 4,
                 'baris_baru' => 2,
-                'jumlah_error' => 1,
-                'sep_tidak_valid' => 1,
+                'baris_sudah_ada' => 0,
+                'baris_bukan_bpjs' => 0,
+                'duplikat_dalam_file' => 1,
+                'baris_error' => 1,
+                'sep' => [
+                    'valid' => 1,
+                    'rawat_inap' => 0,
+                    'tidak_valid' => 1,
+                ],
             ]);
 
         $token = $previewResp->json('preview_token');
@@ -429,6 +436,7 @@ class SigappBackendTest extends TestCase
             'potensi_pending_id' => $potensi->id,
             'kunjungan_utama_id' => $v1->id,
             'kunjungan_ids' => [$v1->id, $v2->id],
+            'alasan_pemilihan_utama' => 'Tarif tertinggi sesuai aturan fragmentasi',
             'catatan' => 'Test merge fragmentasi',
         ]);
 
@@ -575,6 +583,7 @@ class SigappBackendTest extends TestCase
             'potensi_pending_id' => $potensi->id,
             'kunjungan_utama_id' => $v1->id,
             'kunjungan_ids' => [$v1->id, $v2->id],
+            'alasan_pemilihan_utama' => 'Tarif tertinggi sesuai aturan fragmentasi',
         ])->assertStatus(201);
 
         $v2->refresh();
@@ -590,9 +599,10 @@ class SigappBackendTest extends TestCase
             ->assertJsonValidationErrors(['status_klaim_id'])
             ->assertJsonFragment(['Kunjungan sudah digabung. Ubah melalui kelompok tagihan.']);
 
-        // Attempting to change potensi_pending_id on v2 should fail with 422
+        // Attempting to change potensi_pending_id on v2 to a different value should fail with 422
+        $otherPotensi = PotensiPending::where('id', '!=', $potensi->id)->first();
         $respPotensi = $this->actingAs($this->picUser)->patchJson("/api/kunjungan/{$v2->id}", [
-            'potensi_pending_id' => $potensi->id,
+            'potensi_pending_id' => $otherPotensi->id,
             'version' => $v2->version,
         ]);
         $respPotensi->assertStatus(422)
@@ -681,6 +691,7 @@ class SigappBackendTest extends TestCase
             'potensi_pending_id' => $potensi->id,
             'kunjungan_utama_id' => $v1->id,
             'kunjungan_ids' => [$v1->id, $v2->id],
+            'alasan_pemilihan_utama' => 'Tarif tertinggi sesuai aturan fragmentasi',
         ])->assertStatus(201);
 
         $v1->refresh();

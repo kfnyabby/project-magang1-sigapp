@@ -7,6 +7,7 @@ use App\Models\ImportBatch;
 use App\Models\JenisLayanan;
 use App\Models\Kunjungan;
 use App\Services\NuhaImportService;
+use App\Support\SepClassifier;
 use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,7 +25,7 @@ class ImportController extends Controller
     public function preview(Request $request): JsonResponse
     {
         $request->validate([
-            'file' => ['required', 'file', 'mimes:csv,xlsx,xls', 'max:10240'],
+            'file' => ['required', 'file', 'mimes:csv,xlsx,xls,txt', 'max:10240'],
         ]);
 
         $file = $request->file('file');
@@ -39,67 +40,93 @@ class ImportController extends Controller
             ], 422);
         }
 
-        $allRows = $parsed['rows'];
         $totalBaris = $parsed['total_baris'];
+        $duplikatDalamFile = $parsed['duplikat_dalam_file'];
+        $barisError = $parsed['baris_error'];
+        $barisBukanBpjs = $parsed['baris_bukan_bpjs'];
+        $candidateRows = $parsed['rows'];
 
-        // Separate error rows (e.g. invalid date parsing)
-        $errorRows = array_filter($allRows, fn ($r) => ! empty($r['has_error']));
-        $jumlahError = count($errorRows);
-
-        // Valid rows only
-        $validRows = array_filter($allRows, fn ($r) => empty($r['has_error']));
-
-        // Separate BPJS vs non-BPJS from valid rows
-        $bpjsRows = array_values(array_filter($validRows, fn ($r) => $r['is_bpjs']));
-        $barisBukanBpjs = count($validRows) - count($bpjsRows);
-
-        // Fetch existing SIMRS visit IDs from database
-        $simrsIds = array_column($bpjsRows, 'id_kunjungan_simrs');
-        $existingIds = Kunjungan::whereIn('id_kunjungan_simrs', $simrsIds)
+        // Cek ID yang sudah ada di database
+        $candidateSimrsIds = array_column($candidateRows, 'id_kunjungan_simrs');
+        $existingIds = Kunjungan::whereIn('id_kunjungan_simrs', $candidateSimrsIds)
             ->pluck('id_kunjungan_simrs')
             ->toArray();
         $existingSet = array_flip($existingIds);
 
-        $barisBaruCount = 0;
-        $barisSudahAdaCount = 0;
-        $sepTidakValidCount = 0;
-        $poliklinikSet = [];
-        $contohBaris = [];
-
-        // Existing master poliklinik names normalized to UPPERCASE TRIM
-        $existingMasterPoli = JenisLayanan::pluck('nama')
-            ->map(fn ($n) => strtoupper(trim($n)))
-            ->toArray();
-
-        foreach ($bpjsRows as $row) {
-            $isAlreadyExist = isset($existingSet[$row['id_kunjungan_simrs']]);
-
-            if ($isAlreadyExist) {
-                $barisSudahAdaCount++;
+        $barisBaru = 0;
+        $barisSudahAda = 0;
+        foreach ($candidateRows as $crow) {
+            if (isset($existingSet[$crow['id_kunjungan_simrs']])) {
+                $barisSudahAda++;
             } else {
-                $barisBaruCount++;
+                $barisBaru++;
+            }
+        }
+
+        // Klasifikasi dan statistik SEP serta SEP bersama
+        $sepCounts = [
+            'valid' => 0,
+            'rawat_inap' => 0,
+            'tidak_valid' => 0,
+        ];
+        $validSepMap = [];
+
+        foreach ($candidateRows as $crow) {
+            $j = $crow['sep_jenis'];
+            if (isset($sepCounts[$j])) {
+                $sepCounts[$j]++;
+            } else {
+                $sepCounts['tidak_valid']++;
             }
 
-            if (! $row['sep_valid']) {
-                $sepTidakValidCount++;
+            if ($j === SepClassifier::JENIS_VALID && ! empty($crow['no_sep'])) {
+                $s = $crow['no_sep'];
+                $validSepMap[$s] = ($validSepMap[$s] ?? 0) + 1;
             }
+        }
 
-            $trimmedPoli = trim($row['poliklinik']);
-            $poliUpper = strtoupper($trimmedPoli);
-            if (! in_array($poliUpper, $existingMasterPoli) && ! in_array($trimmedPoli, $poliklinikSet)) {
-                $poliklinikSet[] = $trimmedPoli;
+        $jumlahSep = 0;
+        $jumlahKunjungan = 0;
+        foreach ($validSepMap as $sepVal => $freq) {
+            if ($freq > 1) {
+                $jumlahSep++;
+                $jumlahKunjungan += $freq;
             }
+        }
+        $sepBersama = [
+            'jumlah_sep' => $jumlahSep,
+            'jumlah_kunjungan' => $jumlahKunjungan,
+        ];
 
-            if (count($contohBaris) < 5) {
-                $contohBaris[] = [
-                    'id_kunjungan_simrs' => $row['id_kunjungan_simrs'],
-                    'tgl_registrasi' => $row['tgl_registrasi'],
-                    'no_rm' => $row['no_rm'],
-                    'nama_pasien' => $row['nama_pasien'],
-                    'jenis_layanan' => $trimmedPoli,
-                    'sep_valid' => $row['sep_valid'],
-                ];
+        // Master poliklinik baru (dengan ejaan pertama yang ditemukan)
+        $existingPoliMaster = [];
+        foreach (JenisLayanan::all() as $jl) {
+            $normKey = strtoupper(NuhaImportService::normalizePoliName($jl->nama));
+            $existingPoliMaster[$normKey] = true;
+        }
+
+        $newPoliSpellingMap = [];
+        foreach ($candidateRows as $crow) {
+            $poli = $crow['poliklinik'];
+            $normKey = strtoupper($poli);
+            if (! isset($existingPoliMaster[$normKey])) {
+                if (! isset($newPoliSpellingMap[$normKey])) {
+                    $newPoliSpellingMap[$normKey] = $poli;
+                }
             }
+        }
+        $jenisLayananBaru = array_values($newPoliSpellingMap);
+
+        // Contoh baris (maks 10 baris)
+        $contohBaris = [];
+        foreach (array_slice($candidateRows, 0, 10) as $crow) {
+            $contohBaris[] = [
+                'id_kunjungan_simrs' => $crow['id_kunjungan_simrs'],
+                'tgl_registrasi' => $crow['tgl_registrasi_display'],
+                'no_rm' => $crow['no_rm'],
+                'jenis_layanan' => $crow['poliklinik'],
+                'sep_jenis' => $crow['sep_jenis'],
+            ];
         }
 
         $previewToken = 'pv_'.Str::random(40);
@@ -108,28 +135,32 @@ class ImportController extends Controller
             'user_id' => $request->user()->id,
             'original_name' => $originalName,
             'total_baris' => $totalBaris,
-            'baris_baru' => $barisBaruCount,
-            'baris_sudah_ada' => $barisSudahAdaCount,
+            'baris_baru' => $barisBaru,
+            'baris_sudah_ada' => $barisSudahAda,
             'baris_bukan_bpjs' => $barisBukanBpjs,
-            'jumlah_error' => $jumlahError,
-            'sep_tidak_valid' => $sepTidakValidCount,
-            'jenis_layanan_baru' => array_values($poliklinikSet),
+            'duplikat_dalam_file' => $duplikatDalamFile,
+            'baris_error' => $barisError,
+            'sep' => $sepCounts,
+            'sep_bersama' => $sepBersama,
+            'jenis_layanan_baru' => $jenisLayananBaru,
             'contoh_baris' => $contohBaris,
-            'rows' => $bpjsRows,
+            'rows' => $candidateRows,
         ];
 
-        // Cache for 60 minutes
+        // Simpan pratinjau selama 60 menit
         Cache::put('nuha_import_'.$previewToken, $previewData, now()->addMinutes(60));
 
         return response()->json([
             'preview_token' => $previewToken,
             'total_baris' => $totalBaris,
-            'baris_baru' => $barisBaruCount,
-            'baris_sudah_ada' => $barisSudahAdaCount,
+            'baris_baru' => $barisBaru,
+            'baris_sudah_ada' => $barisSudahAda,
             'baris_bukan_bpjs' => $barisBukanBpjs,
-            'jumlah_error' => $jumlahError,
-            'sep_tidak_valid' => $sepTidakValidCount,
-            'jenis_layanan_baru' => array_values($poliklinikSet),
+            'duplikat_dalam_file' => $duplikatDalamFile,
+            'baris_error' => $barisError,
+            'sep' => $sepCounts,
+            'sep_bersama' => $sepBersama,
+            'jenis_layanan_baru' => $jenisLayananBaru,
             'contoh_baris' => $contohBaris,
         ]);
     }
@@ -162,57 +193,56 @@ class ImportController extends Controller
 
         try {
             $batch = DB::transaction(function () use ($previewData, $currentUser) {
-                // 1. Create missing Poliklinik in master table
-                foreach ($previewData['jenis_layanan_baru'] as $poliName) {
-                    $trimmed = trim($poliName);
-                    $upper = strtoupper($trimmed);
-                    $isKemo = str_contains($upper, 'KEMO');
-                    // Strict check for Hemodialisa: avoid loose 'HD' substring
-                    $excludeFrag = str_contains($upper, 'HEMODIALISA') || (bool) preg_match('/\bHD\b/', $upper);
+                // 1. Buat master jenis layanan baru jika belum ada
+                $existingMap = [];
+                foreach (JenisLayanan::all() as $jl) {
+                    $normKey = strtoupper(NuhaImportService::normalizePoliName($jl->nama));
+                    $existingMap[$normKey] = $jl;
+                }
 
-                    $existing = JenisLayanan::whereRaw('UPPER(TRIM(nama)) = ?', [$upper])->first();
-                    if (! $existing) {
-                        JenisLayanan::create([
-                            'nama' => $trimmed,
+                foreach ($previewData['jenis_layanan_baru'] as $poliName) {
+                    $normalized = NuhaImportService::normalizePoliName($poliName);
+                    $normKey = strtoupper($normalized);
+
+                    if (! isset($existingMap[$normKey])) {
+                        $isKemo = (stripos($normalized, 'KEMO') !== false);
+                        $excludeFrag = NuhaImportService::shouldExcludeFragmentasi($normalized);
+
+                        $created = JenisLayanan::create([
+                            'nama' => $normalized,
                             'is_kemo' => $isKemo,
                             'exclude_fragmentasi' => $excludeFrag,
                             'is_active' => true,
                         ]);
+                        $existingMap[$normKey] = $created;
                     }
                 }
 
-                // Map all poliklinik to IDs normalized by UPPERCASE TRIM
+                // Map semua poliklinik ke ID dengan normalisasi UPPERCASE
                 $jenisLayananMap = [];
                 foreach (JenisLayanan::all() as $jl) {
-                    $jenisLayananMap[strtoupper(trim($jl->nama))] = $jl->id;
+                    $normKey = strtoupper(NuhaImportService::normalizePoliName($jl->nama));
+                    $jenisLayananMap[$normKey] = $jl->id;
                 }
 
-                // Re-fetch existing SIMRS IDs to avoid double insert
+                // Hitung ulang baris yang sudah ada langsung di dalam transaksi
                 $allSimrsIds = array_column($previewData['rows'], 'id_kunjungan_simrs');
                 $existingIds = Kunjungan::whereIn('id_kunjungan_simrs', $allSimrsIds)
                     ->pluck('id_kunjungan_simrs')
                     ->toArray();
                 $existingSet = array_flip($existingIds);
 
-                // Create ImportBatch record
-                $importBatch = ImportBatch::create([
-                    'nama_file' => $previewData['original_name'],
-                    'jumlah_baru' => 0,
-                    'jumlah_dilewati' => $previewData['baris_sudah_ada'],
-                    'jumlah_error' => $previewData['jumlah_error'] ?? 0,
-                    'jumlah_sep_invalid' => $previewData['sep_tidak_valid'],
-                    'diimport_oleh_id' => $currentUser->id,
-                ]);
-
                 $insertedCount = 0;
+                $skippedCount = 0;
                 $newRowsToInsert = [];
 
                 foreach ($previewData['rows'] as $row) {
                     if (isset($existingSet[$row['id_kunjungan_simrs']])) {
-                        continue; // Skip existing visit
+                        $skippedCount++;
+                        continue; // Lewati kunjungan yang sudah ada: kolom manual tidak pernah tertimpa
                     }
 
-                    $poliKey = strtoupper(trim($row['poliklinik']));
+                    $poliKey = strtoupper(NuhaImportService::normalizePoliName($row['poliklinik']));
                     if (! isset($jenisLayananMap[$poliKey])) {
                         throw new Exception("Jenis layanan '{$row['poliklinik']}' tidak ditemukan.", 422);
                     }
@@ -229,11 +259,13 @@ class ImportController extends Controller
                         'asuransi' => $row['asuransi'],
                         'no_asuransi' => $row['no_asuransi'],
                         'no_sep' => $row['no_sep'],
-                        'sep_valid' => $row['sep_valid'],
+                        'sep_valid' => ($row['sep_jenis'] === SepClassifier::JENIS_VALID),
+                        'sep_jenis' => $row['sep_jenis'],
                         'jenis_layanan_id' => $jenisLayananId,
                         'diinput_oleh_id' => $currentUser->id,
+                        'pic_id' => $currentUser->id,
                         'version' => 1,
-                        'import_batch_id' => $importBatch->id,
+                        'import_batch_id' => null,
                         'detail_json' => ! empty($row['catatan']) ? json_encode(['catatan' => $row['catatan']]) : null,
                         'created_at' => now(),
                         'updated_at' => now(),
@@ -242,16 +274,26 @@ class ImportController extends Controller
                     $insertedCount++;
                 }
 
+                // Buat ImportBatch
+                $importBatch = ImportBatch::create([
+                    'nama_file' => $previewData['original_name'],
+                    'jumlah_baru' => $insertedCount,
+                    'jumlah_dilewati' => $skippedCount,
+                    'jumlah_error' => $previewData['baris_error'] ?? 0,
+                    'jumlah_sep_invalid' => $previewData['sep']['tidak_valid'] ?? 0,
+                    'diimport_oleh_id' => $currentUser->id,
+                ]);
+
                 if (! empty($newRowsToInsert)) {
-                    // Chunk insert
+                    foreach ($newRowsToInsert as &$r) {
+                        $r['import_batch_id'] = $importBatch->id;
+                    }
+                    unset($r);
+
                     foreach (array_chunk($newRowsToInsert, 200) as $chunk) {
                         Kunjungan::insert($chunk);
                     }
                 }
-
-                $importBatch->update([
-                    'jumlah_baru' => $insertedCount,
-                ]);
 
                 AuditLog::create([
                     'user_id' => $currentUser->id,
@@ -262,7 +304,7 @@ class ImportController extends Controller
                     'nilai_baru' => [
                         'nama_file' => $importBatch->nama_file,
                         'jumlah_baru' => $insertedCount,
-                        'jumlah_dilewati' => $importBatch->jumlah_dilewati,
+                        'jumlah_dilewati' => $skippedCount,
                     ],
                 ]);
 
@@ -277,7 +319,7 @@ class ImportController extends Controller
             throw $e;
         }
 
-        // Clear cache
+        // Hapus token preview
         Cache::forget('nuha_import_'.$previewToken);
 
         return response()->json([
@@ -287,7 +329,7 @@ class ImportController extends Controller
             'jumlah_error' => $batch->jumlah_error,
             'jumlah_sep_invalid' => $batch->jumlah_sep_invalid,
             'diimport_oleh' => $currentUser->name,
-            'created_at' => $batch->created_at->toDateTimeString(),
+            'created_at' => $batch->created_at->format('Y-m-d H:i:s'),
         ], 201);
     }
 

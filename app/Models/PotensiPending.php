@@ -14,6 +14,7 @@ class PotensiPending extends Model
 
     protected $fillable = [
         'nama',
+        'kode',
         'prioritas',
         'ada_gabung',
         'strategi_gabung',

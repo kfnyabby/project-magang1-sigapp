@@ -49,19 +49,20 @@ class SigappSeeder extends Seeder
 
         // 2. Potensi Pending Seeders
         $potensiList = [
-            ['nama' => 'Pre Operasi', 'prioritas' => 1, 'ada_gabung' => true, 'strategi_gabung' => 'latest_tindakan'],
-            ['nama' => 'Pre Kemoterapi', 'prioritas' => 1, 'ada_gabung' => true, 'strategi_gabung' => 'latest_tindakan'],
-            ['nama' => 'Laporan Tindakan', 'prioritas' => 2, 'ada_gabung' => false, 'strategi_gabung' => null],
-            ['nama' => 'Fragmentasi', 'prioritas' => 3, 'ada_gabung' => true, 'strategi_gabung' => 'highest_tarif'],
-            ['nama' => 'Kunjungan Berulang', 'prioritas' => 4, 'ada_gabung' => true, 'strategi_gabung' => 'first_or_highest_tarif'],
-            ['nama' => 'Penunjang Tidak Lengkap', 'prioritas' => 5, 'ada_gabung' => false, 'strategi_gabung' => null],
-            ['nama' => 'Maladministrasi', 'prioritas' => 6, 'ada_gabung' => false, 'strategi_gabung' => null],
+            ['nama' => 'Pre Operasi', 'kode' => null, 'prioritas' => 1, 'ada_gabung' => true, 'strategi_gabung' => 'latest_tindakan'],
+            ['nama' => 'Pre Kemoterapi', 'kode' => null, 'prioritas' => 1, 'ada_gabung' => true, 'strategi_gabung' => 'latest_tindakan'],
+            ['nama' => 'Laporan Tindakan', 'kode' => null, 'prioritas' => 2, 'ada_gabung' => false, 'strategi_gabung' => null],
+            ['nama' => 'Fragmentasi', 'kode' => 'fragmentasi', 'prioritas' => 3, 'ada_gabung' => true, 'strategi_gabung' => 'highest_tarif'],
+            ['nama' => 'Kunjungan Berulang', 'kode' => null, 'prioritas' => 4, 'ada_gabung' => true, 'strategi_gabung' => 'first_or_highest_tarif'],
+            ['nama' => 'Penunjang Tidak Lengkap', 'kode' => null, 'prioritas' => 5, 'ada_gabung' => false, 'strategi_gabung' => null],
+            ['nama' => 'Maladministrasi', 'kode' => null, 'prioritas' => 6, 'ada_gabung' => false, 'strategi_gabung' => null],
         ];
 
         foreach ($potensiList as $item) {
             PotensiPending::updateOrCreate(
                 ['nama' => $item['nama']],
                 [
+                    'kode' => $item['kode'],
                     'prioritas' => $item['prioritas'],
                     'ada_gabung' => $item['ada_gabung'],
                     'strategi_gabung' => $item['strategi_gabung'],
@@ -74,17 +75,18 @@ class SigappSeeder extends Seeder
         $fragmentasi = PotensiPending::where('nama', 'Fragmentasi')->first();
         if ($fragmentasi) {
             $subKategoriList = [
-                'Jarak kunjungan <= 7 hari',
-                'Penyakit akut (kunjungan ke-3 dalam sebulan)',
+                ['nama' => 'Jarak kunjungan <= 7 hari', 'kode' => 'fragmentasi_jarak'],
+                ['nama' => 'Penyakit akut (kunjungan ke-3 dalam sebulan)', 'kode' => 'fragmentasi_akut'],
             ];
 
-            foreach ($subKategoriList as $namaSub) {
+            foreach ($subKategoriList as $subItem) {
                 SubKategori::updateOrCreate(
                     [
                         'potensi_pending_id' => $fragmentasi->id,
-                        'nama' => $namaSub,
+                        'nama' => $subItem['nama'],
                     ],
                     [
+                        'kode' => $subItem['kode'],
                         'is_active' => true,
                     ]
                 );

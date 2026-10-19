@@ -3,11 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
-use App\Models\JenisLayanan;
 use App\Models\KelompokTagihan;
 use App\Models\Kunjungan;
 use App\Models\PotensiPending;
 use App\Models\StatusKlaim;
+use App\Models\SubKategori;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -25,6 +25,7 @@ class KelompokTagihanController extends Controller
             'kunjungan_utama_id' => ['required', 'exists:kunjungan,id'],
             'kunjungan_ids' => ['required', 'array', 'min:2'],
             'kunjungan_ids.*' => ['integer', 'distinct', 'exists:kunjungan,id'],
+            'alasan_pemilihan_utama' => ['nullable', 'string'],
             'catatan' => ['nullable', 'string'],
         ]);
 
@@ -32,7 +33,7 @@ class KelompokTagihanController extends Controller
 
         if (! $potensi->ada_gabung) {
             return response()->json([
-                'message' => 'The given data was invalid.',
+                'message' => 'Kategori ini tidak menggabungkan tagihan.',
                 'errors' => [
                     'potensi_pending_id' => ['Kategori ini tidak menggabungkan tagihan.'],
                 ],
@@ -41,51 +42,46 @@ class KelompokTagihanController extends Controller
 
         if (! in_array($validated['kunjungan_utama_id'], $validated['kunjungan_ids'])) {
             return response()->json([
-                'message' => 'The given data was invalid.',
+                'message' => 'Kunjungan utama harus anggota kelompok.',
                 'errors' => [
                     'kunjungan_utama_id' => ['Kunjungan utama harus anggota kelompok.'],
                 ],
             ], 422);
         }
 
-        $statusDigabung = StatusKlaim::where('kode', 'digabung')->first() ?? StatusKlaim::firstOrCreate(
-            ['kode' => 'digabung'],
-            ['nama' => 'Digabung', 'warna' => 'gray', 'is_system' => true, 'is_active' => true]
-        );
+        $statusDigabung = StatusKlaim::where('kode', 'digabung')->first();
+        if (! $statusDigabung) {
+            return response()->json([
+                'message' => "Status 'Digabung' tidak ditemukan; jalankan migrasi/seeder.",
+            ], 500);
+        }
 
         $currentUser = $request->user();
 
         $group = DB::transaction(function () use ($validated, $potensi, $statusDigabung, $currentUser) {
             $visits = Kunjungan::whereIn('id', $validated['kunjungan_ids'])->lockForUpdate()->get();
 
-            // Validate that all visits belong to same No. RM
-            $rmList = $visits->pluck('no_rm')->unique();
-            if ($rmList->count() > 1) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
-                    'kunjungan_ids' => ['Semua kunjungan harus milik No. RM yang sama.'],
-                ]);
-            }
+            // Validasi aturan penggabungan
+            $validationErrors = $this->validateGroupRules(
+                $potensi,
+                $visits,
+                (int) $validated['kunjungan_utama_id'],
+                $validated['alasan_pemilihan_utama'] ?? null
+            );
 
-            // Validate that no visit is already in another group
-            foreach ($visits as $v) {
-                if (! is_null($v->kelompok_id)) {
-                    throw new \Illuminate\Http\Exceptions\HttpResponseException(
-                        response()->json(['message' => "Kunjungan {$v->id} sudah tergabung di kelompok lain."], 409)
-                    );
-                }
-            }
-
-            // Validate strategi_gabung
-            $strategiError = $this->validateStrategiGabung($potensi->strategi_gabung, $visits, $validated['kunjungan_utama_id']);
-            if ($strategiError) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
-                    'kunjungan_utama_id' => [$strategiError],
-                ]);
+            if (! empty($validationErrors)) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(
+                    response()->json([
+                        'message' => reset($validationErrors)[0] ?? 'Data yang diberikan tidak valid.',
+                        'errors' => $validationErrors,
+                    ], 422)
+                );
             }
 
             $kelompok = KelompokTagihan::create([
                 'potensi_pending_id' => $potensi->id,
                 'kunjungan_utama_id' => $validated['kunjungan_utama_id'],
+                'alasan_pemilihan_utama' => $validated['alasan_pemilihan_utama'] ?? null,
                 'catatan' => $validated['catatan'] ?? null,
                 'dibuat_oleh_id' => $currentUser->id,
             ]);
@@ -96,6 +92,7 @@ class KelompokTagihanController extends Controller
                     'peran_gabung' => $visit->peran_gabung,
                     'status_klaim_id' => $visit->status_klaim_id,
                     'potensi_pending_id' => $visit->potensi_pending_id,
+                    'sub_kategori_id' => $visit->sub_kategori_id,
                     'version' => $visit->version,
                 ];
 
@@ -104,7 +101,21 @@ class KelompokTagihanController extends Controller
                 $visit->peran_gabung = $isUtama ? 'utama' : 'digabung';
                 $visit->status_klaim_sebelum_gabung_id = $visit->status_klaim_id;
                 $visit->potensi_pending_sebelum_gabung_id = $visit->potensi_pending_id;
-                $visit->potensi_pending_id = $potensi->id;
+                $visit->sub_kategori_sebelum_gabung_id = $visit->sub_kategori_id;
+
+                // Ganti kategori ke kategori kelompok
+                if ((int) $visit->potensi_pending_id !== (int) $potensi->id) {
+                    $visit->potensi_pending_id = $potensi->id;
+                    // Sub-kategori tidak berubah kecuali kategori berubah
+                    if ($visit->sub_kategori_id) {
+                        $subBelongs = SubKategori::where('id', $visit->sub_kategori_id)
+                            ->where('potensi_pending_id', $potensi->id)
+                            ->exists();
+                        if (! $subBelongs) {
+                            $visit->sub_kategori_id = null;
+                        }
+                    }
+                }
 
                 if (! $isUtama) {
                     $visit->status_klaim_id = $statusDigabung->id;
@@ -124,6 +135,7 @@ class KelompokTagihanController extends Controller
                         'peran_gabung' => $visit->peran_gabung,
                         'status_klaim_id' => $visit->status_klaim_id,
                         'potensi_pending_id' => $visit->potensi_pending_id,
+                        'sub_kategori_id' => $visit->sub_kategori_id,
                         'version' => $visit->version,
                     ],
                 ]);
@@ -139,6 +151,7 @@ class KelompokTagihanController extends Controller
                     'potensi_pending' => $potensi->nama,
                     'kunjungan_utama_id' => $kelompok->kunjungan_utama_id,
                     'kunjungan_ids' => $validated['kunjungan_ids'],
+                    'alasan_pemilihan_utama' => $kelompok->alasan_pemilihan_utama,
                 ],
             ]);
 
@@ -158,6 +171,8 @@ class KelompokTagihanController extends Controller
             'potensi_pending' => $group->potensiPending ? $group->potensiPending->nama : null,
             'strategi_gabung' => $group->potensiPending ? $group->potensiPending->strategi_gabung : null,
             'kunjungan_utama_id' => $group->kunjungan_utama_id,
+            'alasan_pemilihan_utama' => $group->alasan_pemilihan_utama,
+            'catatan' => $group->catatan,
             'anggota' => $anggotaFormatted,
         ], 201);
     }
@@ -184,6 +199,7 @@ class KelompokTagihanController extends Controller
             'id' => $group->id,
             'potensi_pending' => $group->potensiPending ? $group->potensiPending->nama : null,
             'kunjungan_utama_id' => $group->kunjungan_utama_id,
+            'alasan_pemilihan_utama' => $group->alasan_pemilihan_utama,
             'catatan' => $group->catatan,
             'dibuat_oleh' => $group->dibuatOleh ? $group->dibuatOleh->name : null,
             'anggota' => $anggotaFormatted,
@@ -207,52 +223,54 @@ class KelompokTagihanController extends Controller
             'kunjungan_utama_id' => ['required', 'exists:kunjungan,id'],
             'kunjungan_ids' => ['required', 'array', 'min:2'],
             'kunjungan_ids.*' => ['integer', 'distinct', 'exists:kunjungan,id'],
+            'alasan_pemilihan_utama' => ['nullable', 'string'],
+            'catatan' => ['nullable', 'string'],
         ]);
 
         if (! in_array($validated['kunjungan_utama_id'], $validated['kunjungan_ids'])) {
             return response()->json([
                 'message' => 'Kunjungan utama harus anggota kelompok.',
+                'errors' => [
+                    'kunjungan_utama_id' => ['Kunjungan utama harus anggota kelompok.'],
+                ],
             ], 422);
         }
 
-        $statusDigabung = StatusKlaim::where('kode', 'digabung')->first() ?? StatusKlaim::firstOrCreate(
-            ['kode' => 'digabung'],
-            ['nama' => 'Digabung', 'warna' => 'gray', 'is_system' => true, 'is_active' => true]
-        );
+        $statusDigabung = StatusKlaim::where('kode', 'digabung')->first();
+        if (! $statusDigabung) {
+            return response()->json([
+                'message' => "Status 'Digabung' tidak ditemukan; jalankan migrasi/seeder.",
+            ], 500);
+        }
+
+        $alasanEfektif = array_key_exists('alasan_pemilihan_utama', $validated)
+            ? $validated['alasan_pemilihan_utama']
+            : $group->alasan_pemilihan_utama;
 
         $currentUser = $request->user();
 
-        DB::transaction(function () use ($group, $validated, $statusDigabung, $currentUser) {
+        DB::transaction(function () use ($group, $validated, $alasanEfektif, $statusDigabung, $currentUser) {
             $visits = Kunjungan::whereIn('id', $validated['kunjungan_ids'])->lockForUpdate()->get();
 
-            // Validate that all visits belong to same No. RM
-            $rmList = $visits->pluck('no_rm')->unique();
-            if ($rmList->count() > 1) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
-                    'kunjungan_ids' => ['Semua kunjungan harus milik No. RM yang sama.'],
-                ]);
+            // Validasi aturan kelompok tagihan
+            $validationErrors = $this->validateGroupRules(
+                $group->potensiPending,
+                $visits,
+                (int) $validated['kunjungan_utama_id'],
+                $alasanEfektif,
+                (int) $group->id
+            );
+
+            if (! empty($validationErrors)) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(
+                    response()->json([
+                        'message' => reset($validationErrors)[0] ?? 'Data yang diberikan tidak valid.',
+                        'errors' => $validationErrors,
+                    ], 422)
+                );
             }
 
-            // Validate that visits do not belong to ANOTHER group
-            foreach ($visits as $v) {
-                if (! is_null($v->kelompok_id) && (int) $v->kelompok_id !== (int) $group->id) {
-                    throw new \Illuminate\Http\Exceptions\HttpResponseException(
-                        response()->json(['message' => "Kunjungan {$v->id} sudah tergabung di kelompok lain."], 409)
-                    );
-                }
-            }
-
-            // Validate strategi_gabung
-            if ($group->potensiPending) {
-                $strategiError = $this->validateStrategiGabung($group->potensiPending->strategi_gabung, $visits, $validated['kunjungan_utama_id']);
-                if ($strategiError) {
-                    throw \Illuminate\Validation\ValidationException::withMessages([
-                        'kunjungan_utama_id' => [$strategiError],
-                    ]);
-                }
-            }
-
-            // Remove visits no longer in group and restore their original status
+            // Kunjungan yang dilepas dari kelompok dipulihkan ke kategori, sub-kategori, dan status klaim sebelumnya
             $removedVisits = Kunjungan::where('kelompok_id', $group->id)
                 ->whereNotIn('id', $validated['kunjungan_ids'])
                 ->lockForUpdate()
@@ -264,15 +282,30 @@ class KelompokTagihanController extends Controller
                     'peran_gabung' => $rv->peran_gabung,
                     'status_klaim_id' => $rv->status_klaim_id,
                     'potensi_pending_id' => $rv->potensi_pending_id,
+                    'sub_kategori_id' => $rv->sub_kategori_id,
                     'version' => $rv->version,
                 ];
 
+                $wasDigabung = ($rv->peran_gabung === 'digabung');
+
                 $rv->kelompok_id = null;
                 $rv->peran_gabung = null;
-                $rv->status_klaim_id = $rv->status_klaim_sebelum_gabung_id;
-                $rv->potensi_pending_id = $rv->potensi_pending_sebelum_gabung_id;
+
+                // status_klaim_id dipulihkan HANYA untuk anggota berperan 'digabung';
+                // kunjungan 'utama' mempertahankan status_klaim_id saat ini
+                if ($wasDigabung && ! is_null($rv->status_klaim_sebelum_gabung_id)) {
+                    $rv->status_klaim_id = $rv->status_klaim_sebelum_gabung_id;
+                }
+
+                // potensi_pending_id dan sub_kategori_id dipulihkan hanya bila nilainya masih sama dengan kategori kelompok
+                if ((int) $rv->potensi_pending_id === (int) $group->potensi_pending_id) {
+                    $rv->potensi_pending_id = $rv->potensi_pending_sebelum_gabung_id;
+                    $rv->sub_kategori_id = $rv->sub_kategori_sebelum_gabung_id;
+                }
+
                 $rv->status_klaim_sebelum_gabung_id = null;
                 $rv->potensi_pending_sebelum_gabung_id = null;
+                $rv->sub_kategori_sebelum_gabung_id = null;
                 $rv->version = $rv->version + 1;
                 $rv->save();
 
@@ -287,18 +320,20 @@ class KelompokTagihanController extends Controller
                         'peran_gabung' => null,
                         'status_klaim_id' => $rv->status_klaim_id,
                         'potensi_pending_id' => $rv->potensi_pending_id,
+                        'sub_kategori_id' => $rv->sub_kategori_id,
                         'version' => $rv->version,
                     ],
                 ]);
             }
 
-            // Add or update visits in group
+            // Perbarui anggota kelompok yang aktif
             foreach ($visits as $v) {
                 $isUtama = ((int) $v->id === (int) $validated['kunjungan_utama_id']);
 
                 if ((int) $v->kelompok_id !== (int) $group->id) {
                     $v->status_klaim_sebelum_gabung_id = $v->status_klaim_id;
                     $v->potensi_pending_sebelum_gabung_id = $v->potensi_pending_id;
+                    $v->sub_kategori_sebelum_gabung_id = $v->sub_kategori_id;
                 }
 
                 $oldV = [
@@ -306,17 +341,31 @@ class KelompokTagihanController extends Controller
                     'peran_gabung' => $v->peran_gabung,
                     'status_klaim_id' => $v->status_klaim_id,
                     'potensi_pending_id' => $v->potensi_pending_id,
+                    'sub_kategori_id' => $v->sub_kategori_id,
                     'version' => $v->version,
                 ];
 
                 $v->kelompok_id = $group->id;
                 $v->peran_gabung = $isUtama ? 'utama' : 'digabung';
-                $v->potensi_pending_id = $group->potensi_pending_id;
+                if ((int) $v->potensi_pending_id !== (int) $group->potensi_pending_id) {
+                    $v->potensi_pending_id = $group->potensi_pending_id;
+                    if ($v->sub_kategori_id) {
+                        $subBelongs = SubKategori::where('id', $v->sub_kategori_id)
+                            ->where('potensi_pending_id', $group->potensi_pending_id)
+                            ->exists();
+                        if (! $subBelongs) {
+                            $v->sub_kategori_id = null;
+                        }
+                    }
+                }
 
                 if (! $isUtama) {
+                    if ($v->peran_gabung === 'utama') {
+                        $v->status_klaim_sebelum_gabung_id = $v->status_klaim_id;
+                    }
                     $v->status_klaim_id = $statusDigabung->id;
                 } else {
-                    // If previously digabung and now became utama, restore original status_klaim
+                    // Jika sebelumnya digabung dan sekarang jadi utama, pulihkan status klaim awal
                     if ((int) $v->status_klaim_id === (int) $statusDigabung->id && ! is_null($v->status_klaim_sebelum_gabung_id)) {
                         $v->status_klaim_id = $v->status_klaim_sebelum_gabung_id;
                     }
@@ -336,19 +385,28 @@ class KelompokTagihanController extends Controller
                         'peran_gabung' => $v->peran_gabung,
                         'status_klaim_id' => $v->status_klaim_id,
                         'potensi_pending_id' => $v->potensi_pending_id,
+                        'sub_kategori_id' => $v->sub_kategori_id,
                         'version' => $v->version,
                     ],
                 ]);
             }
 
-            // Save old value BEFORE update for accurate audit logging
+            // Simpan old value SEBELUM update untuk audit log
             $nilaiLama = [
                 'kunjungan_utama_id' => $group->kunjungan_utama_id,
+                'alasan_pemilihan_utama' => $group->alasan_pemilihan_utama,
+                'catatan' => $group->catatan,
             ];
 
-            $group->update([
+            $updateGroup = [
                 'kunjungan_utama_id' => $validated['kunjungan_utama_id'],
-            ]);
+                'alasan_pemilihan_utama' => $alasanEfektif,
+            ];
+            if (array_key_exists('catatan', $validated)) {
+                $updateGroup['catatan'] = $validated['catatan'];
+            }
+
+            $group->update($updateGroup);
 
             AuditLog::create([
                 'user_id' => $currentUser->id,
@@ -356,7 +414,11 @@ class KelompokTagihanController extends Controller
                 'entitas_id' => $group->id,
                 'aksi' => 'update',
                 'nilai_lama' => $nilaiLama,
-                'nilai_baru' => ['kunjungan_utama_id' => $validated['kunjungan_utama_id']],
+                'nilai_baru' => [
+                    'kunjungan_utama_id' => $group->kunjungan_utama_id,
+                    'alasan_pemilihan_utama' => $group->alasan_pemilihan_utama,
+                    'catatan' => $group->catatan,
+                ],
             ]);
         });
 
@@ -382,23 +444,39 @@ class KelompokTagihanController extends Controller
         $currentUser = $request->user();
 
         DB::transaction(function () use ($group, $currentUser) {
-            // Restore visits belonging to this group
             $visits = Kunjungan::where('kelompok_id', $group->id)->lockForUpdate()->get();
+            $anggotaIds = $visits->pluck('id')->toArray();
+
             foreach ($visits as $v) {
                 $oldV = [
                     'kelompok_id' => $v->kelompok_id,
                     'peran_gabung' => $v->peran_gabung,
                     'status_klaim_id' => $v->status_klaim_id,
                     'potensi_pending_id' => $v->potensi_pending_id,
+                    'sub_kategori_id' => $v->sub_kategori_id,
                     'version' => $v->version,
                 ];
 
+                $wasDigabung = ($v->peran_gabung === 'digabung');
+
                 $v->kelompok_id = null;
                 $v->peran_gabung = null;
-                $v->status_klaim_id = $v->status_klaim_sebelum_gabung_id;
-                $v->potensi_pending_id = $v->potensi_pending_sebelum_gabung_id;
+
+                // status_klaim_id dipulihkan HANYA untuk anggota berperan 'digabung';
+                // kunjungan 'utama' mempertahankan status_klaim_id saat ini
+                if ($wasDigabung && ! is_null($v->status_klaim_sebelum_gabung_id)) {
+                    $v->status_klaim_id = $v->status_klaim_sebelum_gabung_id;
+                }
+
+                // potensi_pending_id dan sub_kategori_id dipulihkan hanya bila nilainya masih sama dengan kategori kelompok
+                if ((int) $v->potensi_pending_id === (int) $group->potensi_pending_id) {
+                    $v->potensi_pending_id = $v->potensi_pending_sebelum_gabung_id;
+                    $v->sub_kategori_id = $v->sub_kategori_sebelum_gabung_id;
+                }
+
                 $v->status_klaim_sebelum_gabung_id = null;
                 $v->potensi_pending_sebelum_gabung_id = null;
+                $v->sub_kategori_sebelum_gabung_id = null;
                 $v->version = $v->version + 1;
                 $v->save();
 
@@ -413,6 +491,7 @@ class KelompokTagihanController extends Controller
                         'peran_gabung' => null,
                         'status_klaim_id' => $v->status_klaim_id,
                         'potensi_pending_id' => $v->potensi_pending_id,
+                        'sub_kategori_id' => $v->sub_kategori_id,
                         'version' => $v->version,
                     ],
                 ]);
@@ -423,7 +502,10 @@ class KelompokTagihanController extends Controller
                 'entitas' => 'kelompok_tagihan',
                 'entitas_id' => $group->id,
                 'aksi' => 'dissolve',
-                'nilai_lama' => ['id' => $group->id],
+                'nilai_lama' => [
+                    'id' => $group->id,
+                    'anggota_ids' => $anggotaIds,
+                ],
                 'nilai_baru' => null,
             ]);
 
@@ -436,111 +518,470 @@ class KelompokTagihanController extends Controller
     }
 
     /**
-     * Validate main visit against group strategy.
+     * Validate group rules according to PRD v2.
+     *
+     * @return array array of validation errors, empty if valid
      */
-    protected function validateStrategiGabung(?string $strategi, $visits, int $kunjunganUtamaId): ?string
-    {
-        if (empty($strategi) || $visits->isEmpty()) {
-            return null;
+    protected function validateGroupRules(
+        PotensiPending $potensi,
+        $visits,
+        int $kunjunganUtamaId,
+        ?string $alasanPemilihanUtama,
+        ?int $currentGroupId = null
+    ): array {
+        $errors = [];
+
+        // 1. Semua kunjungan No. RM sama
+        $rmList = $visits->pluck('no_rm')->unique();
+        if ($rmList->count() > 1) {
+            $errors['kunjungan_ids'] = ['Semua kunjungan harus milik No. RM yang sama.'];
+
+            return $errors;
         }
 
-        if ($strategi === 'first') {
+        // 2. Kunjungan tidak boleh sudah tergabung di kelompok lain
+        foreach ($visits as $v) {
+            if (! is_null($v->kelompok_id) && (int) $v->kelompok_id !== (int) $currentGroupId) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(
+                    response()->json(['message' => "Kunjungan {$v->id} sudah tergabung di kelompok lain."], 409)
+                );
+            }
+        }
+
+        // 3. Tidak boleh ada kunjungan dengan sep_efektif rawat_inap
+        foreach ($visits as $v) {
+            if ($v->sep_efektif === 'rawat_inap') {
+                $errors['kunjungan_ids'] = ["Kunjungan {$v->id} berstatus SEP rawat inap dan tidak dapat digabung."];
+
+                return $errors;
+            }
+        }
+
+        // 4. Tidak boleh ada dua kunjungan dengan no_sep valid yang sama (sudah satu tagihan)
+        $validSepsSeen = [];
+        foreach ($visits as $v) {
+            if ($v->sep_efektif === 'valid' && ! empty($v->no_sep)) {
+                if (isset($validSepsSeen[$v->no_sep])) {
+                    $vFirst = $validSepsSeen[$v->no_sep];
+                    $errors['kunjungan_ids'] = ["Kunjungan {$vFirst->id} dan {$v->id} memiliki nomor SEP yang sama ({$v->no_sep}) dan sudah menjadi satu tagihan."];
+
+                    return $errors;
+                }
+                $validSepsSeen[$v->no_sep] = $v;
+            }
+        }
+
+        // 5. Konflik prioritas: jika kunjungan sudah berkategori yang prioritasnya lebih tinggi (angka lebih kecil), tolak
+        $visits->loadMissing('potensiPending');
+        foreach ($visits as $v) {
+            if ($v->potensiPending) {
+                if ($v->potensiPending->prioritas < $potensi->prioritas) {
+                    $errors['potensi_pending_id'] = ["Kunjungan {$v->id} berkategori {$v->potensiPending->nama} (prioritas lebih tinggi). Lengkapi dan ajukan sendiri."];
+
+                    return $errors;
+                }
+            }
+        }
+
+        // 6. Validasi strategi gabung
+        $selected = $visits->firstWhere('id', $kunjunganUtamaId);
+        if (! $selected) {
+            $errors['kunjungan_utama_id'] = ['Kunjungan utama harus anggota kelompok.'];
+
+            return $errors;
+        }
+
+        $strategi = $potensi->strategi_gabung;
+
+        if ($strategi === 'first_or_highest_tarif') {
             $earliest = $visits->sortBy('tgl_registrasi')->first();
-            $selected = $visits->firstWhere('id', $kunjunganUtamaId);
-            if ($earliest && $selected && $selected->tgl_registrasi->gt($earliest->tgl_registrasi)) {
-                return "Sesuai strategi 'first', kunjungan utama harus merupakan kunjungan paling awal (ID: {$earliest->id}).";
+            $isEarliest = ((int) $kunjunganUtamaId === (int) $earliest->id)
+                || ($selected->tgl_registrasi && $earliest->tgl_registrasi && $selected->tgl_registrasi->equalTo($earliest->tgl_registrasi));
+
+            if (! $isEarliest) {
+                if (empty($alasanPemilihanUtama) || strlen(trim($alasanPemilihanUtama)) < 5) {
+                    $errors['alasan_pemilihan_utama'] = ['Wajib diisi bila kunjungan utama bukan kunjungan pertama.'];
+
+                    return $errors;
+                }
+            }
+
+            $allHaveTarif = $visits->every(fn ($v) => $v->tarif !== null);
+            if ($allHaveTarif) {
+                $maxTarif = $visits->max(fn ($v) => (float) $v->tarif);
+                $selectedTarif = (float) $selected->tarif;
+                $isHighestTarif = ($selectedTarif >= $maxTarif);
+                if (! $isEarliest && ! $isHighestTarif) {
+                    $errors['kunjungan_utama_id'] = ['Kunjungan utama bukan kunjungan pertama dan bukan yang bertarif tertinggi.'];
+
+                    return $errors;
+                }
+            }
+        } elseif ($strategi === 'highest_tarif') {
+            if (empty($alasanPemilihanUtama) || strlen(trim($alasanPemilihanUtama)) < 5) {
+                $errors['alasan_pemilihan_utama'] = ['Alasan pemilihan kunjungan utama wajib diisi (minimal 5 karakter).'];
+            }
+
+            $allHaveTarif = $visits->every(fn ($v) => $v->tarif !== null);
+            if ($allHaveTarif) {
+                $maxTarif = $visits->max(fn ($v) => (float) $v->tarif);
+                $selectedTarif = (float) $selected->tarif;
+                if ($selectedTarif < $maxTarif) {
+                    $errors['kunjungan_utama_id'] = ['Kunjungan utama harus kunjungan dengan tarif tertinggi.'];
+                }
             }
         } elseif ($strategi === 'latest_tindakan') {
             $latest = $visits->sortByDesc('tgl_registrasi')->first();
-            $selected = $visits->firstWhere('id', $kunjunganUtamaId);
-            if ($latest && $selected && $selected->tgl_registrasi->lt($latest->tgl_registrasi)) {
-                return "Sesuai strategi 'latest_tindakan', kunjungan utama harus merupakan kunjungan terbaru (ID: {$latest->id}).";
-            }
-        } elseif ($strategi === 'highest_tarif') {
-            $maxTarif = $visits->max(fn ($v) => (float) ($v->tarif ?? 0));
-            $selected = $visits->firstWhere('id', $kunjunganUtamaId);
-            if ($maxTarif > 0 && $selected && (float) ($selected->tarif ?? 0) < $maxTarif) {
-                $highestVisit = $visits->first(fn ($v) => (float) ($v->tarif ?? 0) == $maxTarif);
-                return "Sesuai strategi 'highest_tarif', kunjungan utama harus memiliki tarif tertinggi (ID: {$highestVisit->id}).";
+            $isLatest = ((int) $kunjunganUtamaId === (int) $latest->id)
+                || ($selected->tgl_registrasi && $latest->tgl_registrasi && $selected->tgl_registrasi->equalTo($latest->tgl_registrasi));
+
+            if (! $isLatest) {
+                $errors['kunjungan_utama_id'] = ['Kunjungan utama harus merupakan kunjungan paling akhir.'];
+
+                return $errors;
             }
         }
 
-        return null;
+        return $errors;
     }
 
     /**
-     * Get candidate fragmentation suggestions (Phase 2).
+     * Get candidate fragmentation suggestions according to PRD v2.
      */
     public function saranFragmentasi(Request $request): JsonResponse
     {
-        $batasHari = (int) $request->query('batas_hari', 7);
+        $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
+            'tanggal_dari' => ['required', 'date_format:Y-m-d'],
+            'tanggal_sampai' => ['required', 'date_format:Y-m-d', 'after_or_equal:tanggal_dari'],
+        ], [
+            'tanggal_dari.required' => 'Rentang tanggal wajib diisi.',
+            'tanggal_sampai.required' => 'Rentang tanggal wajib diisi.',
+            'tanggal_dari.date_format' => 'Format tanggal dari harus YYYY-MM-DD.',
+            'tanggal_sampai.date_format' => 'Format tanggal sampai harus YYYY-MM-DD.',
+            'tanggal_sampai.after_or_equal' => 'Tanggal sampai harus sama atau setelah tanggal dari.',
+        ]);
 
-        // Get excluded service IDs (e.g. Hemodialisa)
-        $excludedLayananIds = JenisLayanan::where('exclude_fragmentasi', true)->pluck('id')->toArray();
-
-        $query = Kunjungan::with(['jenisLayanan:id,nama'])
-            ->whereNull('kelompok_id')
-            ->whereNotIn('jenis_layanan_id', $excludedLayananIds);
-
-        if ($request->filled('tanggal_dari')) {
-            $query->whereDate('tgl_registrasi', '>=', $request->query('tanggal_dari'));
+        if ($validator->fails()) {
+            return response()->json([
+                'message' => $validator->errors()->first(),
+                'errors' => $validator->errors(),
+            ], 422);
         }
-        if ($request->filled('tanggal_sampai')) {
-            $query->whereDate('tgl_registrasi', '<=', $request->query('tanggal_sampai'));
+
+        $dari = Carbon::parse($request->query('tanggal_dari'));
+        $sampai = Carbon::parse($request->query('tanggal_sampai'));
+        $maxHari = (int) config('sigapp.fragmentasi_max_hari', 92);
+
+        if ($dari->diffInDays($sampai) > $maxHari) {
+            return response()->json([
+                'message' => "Rentang tanggal maksimal {$maxHari} hari.",
+                'errors' => [
+                    'tanggal_sampai' => ["Rentang tanggal maksimal {$maxHari} hari."],
+                ],
+            ], 422);
         }
 
-        $visits = $query->orderBy('tgl_registrasi', 'asc')->get();
+        $mode = $request->query('mode', 'semua');
+        $batasHari = (int) $request->query('batas_hari', config('sigapp.fragmentasi_batas_hari', 7));
+        $minKunjungan = (int) $request->query('min_kunjungan', config('sigapp.fragmentasi_min_kunjungan', 3));
+        $bulanMode = config('sigapp.fragmentasi_bulan_mode', 'kalender');
 
-        // Group by no_rm
-        $groupedByRm = $visits->groupBy('no_rm');
-        $saranData = [];
+        // Perluas batas query agar klaster di perbatasan terambil
+        $queryStart = $dari->copy()->startOfDay()->subDays($batasHari);
+        $queryEnd = $sampai->copy()->endOfDay()->addDays($batasHari);
 
-        foreach ($groupedByRm as $noRm => $rmVisits) {
-            if ($rmVisits->count() < 2) {
-                continue;
+        if ($bulanMode === 'kalender') {
+            $monthStart = $dari->copy()->startOfMonth()->startOfDay();
+            $monthEnd = $sampai->copy()->endOfMonth()->endOfDay();
+            if ($monthStart->lt($queryStart)) {
+                $queryStart = $monthStart;
             }
+            if ($monthEnd->gt($queryEnd)) {
+                $queryEnd = $monthEnd;
+            }
+        } else {
+            $r30Start = $dari->copy()->subDays(30)->startOfDay();
+            $r30End = $sampai->copy()->addDays(30)->endOfDay();
+            if ($r30Start->lt($queryStart)) {
+                $queryStart = $r30Start;
+            }
+            if ($r30End->gt($queryEnd)) {
+                $queryEnd = $r30End;
+            }
+        }
 
-            // Find visit pairs with different poliklinik and date diff <= batasHari
-            $count = $rmVisits->count();
-            for ($i = 0; $i < $count; $i++) {
-                for ($j = $i + 1; $j < $count; $j++) {
-                    $v1 = $rmVisits[$i];
-                    $v2 = $rmVisits[$j];
+        $dikecualikan = [
+            'jenis_layanan' => 0,
+            'sep_sama' => 0,
+            'rawat_inap' => 0,
+            'sudah_tergabung' => 0,
+        ];
 
-                    if ($v1->jenis_layanan_id === $v2->jenis_layanan_id) {
-                        continue; // Same service, not fragmentation candidate
+        $eligibleVisitsByRm = [];
+
+        Kunjungan::with('jenisLayanan:id,nama,exclude_fragmentasi')
+            ->select([
+                'id',
+                'tgl_registrasi',
+                'no_rm',
+                'nama_pasien',
+                'jenis_layanan_id',
+                'no_sep',
+                'sep_jenis',
+                'sep_override_status',
+                'kelompok_id',
+                'tarif',
+            ])
+            ->where('tgl_registrasi', '>=', $queryStart)
+            ->where('tgl_registrasi', '<=', $queryEnd)
+            ->orderBy('tgl_registrasi', 'asc')
+            ->orderBy('id', 'asc')
+            ->chunk(500, function ($chunk) use (&$eligibleVisitsByRm, &$dikecualikan) {
+                foreach ($chunk as $v) {
+                    if ($v->jenisLayanan && $v->jenisLayanan->exclude_fragmentasi) {
+                        $dikecualikan['jenis_layanan']++;
+                        continue;
                     }
+                    if ($v->sep_efektif === 'rawat_inap') {
+                        $dikecualikan['rawat_inap']++;
+                        continue;
+                    }
+                    if (! is_null($v->kelompok_id)) {
+                        $dikecualikan['sudah_tergabung']++;
+                        continue;
+                    }
+                    $eligibleVisitsByRm[$v->no_rm][] = $v;
+                }
+            });
 
-                    $d1 = Carbon::parse($v1->tgl_registrasi);
-                    $d2 = Carbon::parse($v2->tgl_registrasi);
-                    $diffDays = abs($d1->diffInDays($d2));
+        // Gabungkan kunjungan dengan no_sep valid yang sama menjadi satu unit
+        $unitsByRm = [];
+        foreach ($eligibleVisitsByRm as $noRm => $visitsList) {
+            $units = [];
+            $seenValidSeps = [];
+
+            foreach ($visitsList as $v) {
+                $isValidSep = ($v->sep_efektif === 'valid' && ! empty($v->no_sep));
+                if ($isValidSep) {
+                    if (isset($seenValidSeps[$v->no_sep])) {
+                        $dikecualikan['sep_sama']++;
+                        continue;
+                    }
+                    $seenValidSeps[$v->no_sep] = true;
+                }
+                $units[] = $v;
+            }
+            $unitsByRm[$noRm] = $units;
+        }
+
+        // Ambil sub-kategori untuk saran di bawah Fragmentasi berdasarkan kode
+        $fragmentasi = PotensiPending::where('kode', 'fragmentasi')->first()
+            ?? PotensiPending::where('nama', 'Fragmentasi')->first();
+
+        $subJarak = SubKategori::where('kode', 'fragmentasi_jarak')->first();
+        if (! $subJarak && $fragmentasi) {
+            $subJarak = SubKategori::where('potensi_pending_id', $fragmentasi->id)
+                ->where('is_active', true)
+                ->where('nama', 'like', '%Jarak%')
+                ->first();
+        }
+
+        $subFrekuensi = SubKategori::where('kode', 'fragmentasi_akut')->first();
+        if (! $subFrekuensi && $fragmentasi) {
+            $subFrekuensi = SubKategori::where('potensi_pending_id', $fragmentasi->id)
+                ->where('is_active', true)
+                ->where(function ($q) {
+                    $q->where('nama', 'like', '%akut%')
+                        ->orWhere('nama', 'like', '%sebulan%');
+                })
+                ->first();
+        }
+
+        $saranResult = [];
+
+        // MODE 1: Jarak kunjungan <= batas_hari
+        if ($mode === 'jarak' || $mode === 'semua') {
+            foreach ($unitsByRm as $noRm => $units) {
+                if (count($units) < 2) {
+                    continue;
+                }
+
+                $currentCluster = [$units[0]];
+
+                for ($i = 1; $i < count($units); $i++) {
+                    $prevUnit = $units[$i - 1];
+                    $currUnit = $units[$i];
+
+                    $dPrev = Carbon::parse($prevUnit->tgl_registrasi)->startOfDay();
+                    $dCurr = Carbon::parse($currUnit->tgl_registrasi)->startOfDay();
+                    $diffDays = $dPrev->diffInDays($dCurr);
 
                     if ($diffDays <= $batasHari) {
-                        $saranData[] = [
-                            'no_rm' => $noRm,
-                            'selisih_hari' => $diffDays,
-                            'kunjungan' => [
-                                [
-                                    'id' => $v1->id,
-                                    'tgl_registrasi' => $v1->tgl_registrasi->format('Y-m-d H:i'),
-                                    'jenis_layanan' => $v1->jenisLayanan ? $v1->jenisLayanan->nama : null,
-                                    'tarif' => $v1->tarif ? (float) $v1->tarif : null,
-                                ],
-                                [
-                                    'id' => $v2->id,
-                                    'tgl_registrasi' => $v2->tgl_registrasi->format('Y-m-d H:i'),
-                                    'jenis_layanan' => $v2->jenisLayanan ? $v2->jenisLayanan->nama : null,
-                                    'tarif' => $v2->tarif ? (float) $v2->tarif : null,
-                                ],
-                            ],
-                        ];
+                        $currentCluster[] = $currUnit;
+                    } else {
+                        $this->evaluateAndPushJarakCluster($currentCluster, $dari, $sampai, $subJarak, $batasHari, $saranResult);
+                        $currentCluster = [$currUnit];
+                    }
+                }
+                if (! empty($currentCluster)) {
+                    $this->evaluateAndPushJarakCluster($currentCluster, $dari, $sampai, $subJarak, $batasHari, $saranResult);
+                }
+            }
+        }
+
+        // MODE 2: Frekuensi (akut): kunjungan ke-3 dalam sebulan
+        if ($mode === 'frekuensi' || $mode === 'semua') {
+            foreach ($unitsByRm as $noRm => $units) {
+                if (count($units) < $minKunjungan) {
+                    continue;
+                }
+
+                if ($bulanMode === 'kalender') {
+                    $unitsByMonth = [];
+                    foreach ($units as $u) {
+                        $ym = Carbon::parse($u->tgl_registrasi)->format('Y-m');
+                        $unitsByMonth[$ym][] = $u;
+                    }
+
+                    foreach ($unitsByMonth as $ym => $monthUnits) {
+                        if (count($monthUnits) >= $minKunjungan) {
+                            $inRange = collect($monthUnits)->contains(function ($k) use ($dari, $sampai) {
+                                $t = Carbon::parse($k->tgl_registrasi);
+
+                                return $t->gte($dari->copy()->startOfDay()) && $t->lte($sampai->copy()->endOfDay());
+                            });
+
+                            if ($inRange) {
+                                $kunjunganFormatted = collect($monthUnits)->map(fn ($k) => [
+                                    'id' => $k->id,
+                                    'tgl_registrasi' => Carbon::parse($k->tgl_registrasi)->format('Y-m-d H:i'),
+                                    'jenis_layanan' => $k->jenisLayanan ? $k->jenisLayanan->nama : null,
+                                    'no_sep' => $k->no_sep,
+                                    'tarif' => $k->tarif !== null ? (float) $k->tarif : null,
+                                ])->values()->toArray();
+
+                                $kunjunganKe3Dst = collect($monthUnits)->slice(2)->pluck('id')->values()->toArray();
+
+                                $saranResult[] = [
+                                    'no_rm' => $monthUnits[0]->no_rm,
+                                    'nama_pasien' => $monthUnits[0]->nama_pasien,
+                                    'jenis' => 'frekuensi_bulanan',
+                                    'sub_kategori_saran' => $subFrekuensi ? ['id' => $subFrekuensi->id, 'nama' => $subFrekuensi->nama] : null,
+                                    'kunjungan_ke_3_dst' => $kunjunganKe3Dst,
+                                    'kunjungan' => $kunjunganFormatted,
+                                ];
+                            }
+                        }
+                    }
+                } else {
+                    // rolling_30 mode
+                    $count = count($units);
+                    $processedIndices = [];
+
+                    for ($i = 0; $i < $count; $i++) {
+                        if (isset($processedIndices[$i])) {
+                            continue;
+                        }
+
+                        $windowUnits = [$units[$i]];
+                        $startTgl = Carbon::parse($units[$i]->tgl_registrasi);
+
+                        for ($j = $i + 1; $j < $count; $j++) {
+                            $currTgl = Carbon::parse($units[$j]->tgl_registrasi);
+                            if ($startTgl->diffInDays($currTgl) <= 30) {
+                                $windowUnits[] = $units[$j];
+                            }
+                        }
+
+                        if (count($windowUnits) >= $minKunjungan) {
+                            $inRange = collect($windowUnits)->contains(function ($k) use ($dari, $sampai) {
+                                $t = Carbon::parse($k->tgl_registrasi);
+
+                                return $t->gte($dari->copy()->startOfDay()) && $t->lte($sampai->copy()->endOfDay());
+                            });
+
+                            if ($inRange) {
+                                $kunjunganFormatted = collect($windowUnits)->map(fn ($k) => [
+                                    'id' => $k->id,
+                                    'tgl_registrasi' => Carbon::parse($k->tgl_registrasi)->format('Y-m-d H:i'),
+                                    'jenis_layanan' => $k->jenisLayanan ? $k->jenisLayanan->nama : null,
+                                    'no_sep' => $k->no_sep,
+                                    'tarif' => $k->tarif !== null ? (float) $k->tarif : null,
+                                ])->values()->toArray();
+
+                                $kunjunganKe3Dst = collect($windowUnits)->slice(2)->pluck('id')->values()->toArray();
+
+                                $saranResult[] = [
+                                    'no_rm' => $windowUnits[0]->no_rm,
+                                    'nama_pasien' => $windowUnits[0]->nama_pasien,
+                                    'jenis' => 'frekuensi_bulanan',
+                                    'sub_kategori_saran' => $subFrekuensi ? ['id' => $subFrekuensi->id, 'nama' => $subFrekuensi->nama] : null,
+                                    'kunjungan_ke_3_dst' => $kunjunganKe3Dst,
+                                    'kunjungan' => $kunjunganFormatted,
+                                ];
+
+                                for ($k = $i; $k < $i + count($windowUnits); $k++) {
+                                    $processedIndices[$k] = true;
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
         return response()->json([
-            'data' => $saranData,
-        ]);
+            'data' => $saranResult,
+            'dikecualikan' => $dikecualikan,
+        ], 200);
+    }
+
+    /**
+     * Helper to evaluate consecutive distance cluster.
+     */
+    protected function evaluateAndPushJarakCluster(
+        array $cluster,
+        Carbon $dari,
+        Carbon $sampai,
+        ?SubKategori $subJarak,
+        int $batasHari,
+        array &$saranResult
+    ): void {
+        if (count($cluster) < 2) {
+            return;
+        }
+
+        // Harus berisi >= 2 jenis_layanan berbeda
+        $layananIds = collect($cluster)->pluck('jenis_layanan_id')->unique();
+        if ($layananIds->count() < 2) {
+            return;
+        }
+
+        // Harus ada minimal satu kunjungan yang berada dalam jendela tanggal pencarian pengguna
+        $hasVisitInRange = collect($cluster)->contains(function ($k) use ($dari, $sampai) {
+            $t = Carbon::parse($k->tgl_registrasi);
+
+            return $t->gte($dari->copy()->startOfDay()) && $t->lte($sampai->copy()->endOfDay());
+        });
+
+        if (! $hasVisitInRange) {
+            return;
+        }
+
+        $kunjunganFormatted = collect($cluster)->map(fn ($k) => [
+            'id' => $k->id,
+            'tgl_registrasi' => Carbon::parse($k->tgl_registrasi)->format('Y-m-d H:i'),
+            'jenis_layanan' => $k->jenisLayanan ? $k->jenisLayanan->nama : null,
+            'no_sep' => $k->no_sep,
+            'tarif' => $k->tarif !== null ? (float) $k->tarif : null,
+        ])->values()->toArray();
+
+        $saranResult[] = [
+            'no_rm' => $cluster[0]->no_rm,
+            'nama_pasien' => $cluster[0]->nama_pasien,
+            'jenis' => "jarak_{$batasHari}_hari",
+            'sub_kategori_saran' => $subJarak ? ['id' => $subJarak->id, 'nama' => $subJarak->nama] : null,
+            'kunjungan' => $kunjunganFormatted,
+        ];
     }
 }

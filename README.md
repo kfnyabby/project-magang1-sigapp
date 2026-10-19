@@ -1,59 +1,127 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# SIGAPP - Backend REST API (Sistem Garap Potensi Pending)
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Backend REST API Laravel (Sanctum) untuk **SIGAPP** (Sistem Garap Potensi Pending, klaim BPJS rawat jalan, RS Semen Gresik) sesuai spesifikasi dokumen acuan **PRD SIGAPP v2**.
 
-## About Laravel
+Data kunjungan diimport dari file export SIMRS (NUHA) untuk memantau, mengelompokkan potensi klaim pending, mengidentifikasi fragmentasi pelayanan, dan memfasilitasi penggabungan tagihan (*bill merging*).
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+---
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Prasyarat Sistem
+* PHP 8.2 atau lebih baru (dengan ekstensi `pdo`, `mbstring`, `openssl`, `zip`, `gd`/`imagick`, `sqlite3` bila menggunakan SQLite)
+* Composer 2.x
+* Database: SQLite (default lokal/testing) atau MySQL / PostgreSQL (produksi)
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+---
 
-## Learning Laravel
+## Cara Install & Menjalankan
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+1. **Clone repository & Install dependencies:**
+   ```bash
+   git clone <repo-url> sigapp
+   cd sigapp
+   composer install
+   ```
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+2. **Setup Environment:**
+   ```bash
+   cp .env.example .env
+   php artisan key:generate
+   ```
+   Pastikan pengaturan database di `.env` sesuai dengan lingkungan Anda. Secara default, koneksi menggunakan SQLite (`database/database.sqlite`).
 
-## Laravel Sponsors
+3. **Migrasi Database:**
+   ```bash
+   php artisan migrate
+   ```
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+4. **Seeding Data Awal:**
+   ```bash
+   php artisan db:seed --class=SigappSeeder
+   ```
+   > **PERINGATAN SEEDER**:
+   > Akun bawaan (`admin` dan `rima` dengan kata sandi `password123`) **hanya dibuat pada environment `local` dan `testing`**.
+   > Di luar environment tersebut (`production`/`staging`), seeder tidak membuat akun default tanpa variabel lingkungan `SEED_ADMIN_PASSWORD` demi keamanan.
 
-### Premium Partners
+5. **Menjalankan Server Lokal:**
+   ```bash
+   php artisan serve
+   ```
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+---
 
-## Contributing
+## Menjalankan Test Otomatis
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Setiap perubahan fitur diuji dengan data sintetis (tanpa menggunakan data pasien asli).
 
-## Code of Conduct
+```bash
+php artisan test
+```
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+---
 
-## Security Vulnerabilities
+## Ringkasan Endpoint API
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+Semua endpoint dilindungi oleh `auth:sanctum` dan middleware `EnsureUserIsActive`, kecuali endpoint login. Semua respon kegagalan validasi menggunakan format JSON standar berbahasa Indonesia.
 
-## License
+| Method | Path | Hak Akses | Deskripsi |
+| :--- | :--- | :--- | :--- |
+| **POST** | `/api/auth/login` | Publik | Otentikasi dan penerbitan API Token (Sanctum) |
+| **GET** | `/api/auth/me` | Login (Aktif) | Profil pengguna yang sedang login |
+| **POST** | `/api/auth/logout` | Login (Aktif) | Mencabut token otentikasi saat ini |
+| **GET** | `/api/master/{resource}` | Login (Aktif) | Daftar data master (`jenis-layanan`, `potensi-pending`, `status-kendala`, `status-klaim`, `sub-kategori`) |
+| **POST** | `/api/master/{resource}` | Admin PIC | Tambah data master baru |
+| **PATCH** | `/api/master/{resource}/{id}` | Admin PIC | Perbarui data master (item sistem dilindungi dari perubahan nama/nonaktif) |
+| **POST** | `/api/imports/preview` | Login (Aktif) | Unggah file XLSX/CSV NUHA untuk pratinjau metriks dan anomali |
+| **POST** | `/api/imports` | Login (Aktif) | Konfirmasi penyimpanan data kunjungan hasil pratinjau |
+| **GET** | `/api/imports` | Login (Aktif) | Riwayat batch import berkas SIMRS |
+| **GET** | `/api/kunjungan` | Login (Aktif) | Daftar kunjungan dengan filter lengkap, optimasi Eager Loading, dan pagination |
+| **GET** | `/api/kunjungan/{id}` | Login (Aktif) | Detail kunjungan pasien (termasuk status SEP efektif dan riwayat) |
+| **PATCH** | `/api/kunjungan/{id}` | Login (Aktif) | Update kolom operasional kunjungan (kendala, PIC, status, dll.) dengan *optimistic locking* (`version`) |
+| **GET** | `/api/kunjungan/{id}/riwayat-pasien` | Login (Aktif) | Riwayat kunjungan pasien berdasarkan Nomor RM |
+| **POST** | `/api/kunjungan/{id}/sep-override` | Login (Aktif) | Override klasifikasi nomor SEP (`valid_manual` / `rawat_inap_dikecualikan`) disertai alasan |
+| **DELETE** | `/api/kunjungan/{id}/sep-override` | Login (Aktif) | Menghapus status override SEP pada kunjungan |
+| **POST** | `/api/kelompok-tagihan` | Login (Aktif) | Penggabungan tagihan (*bill merge*) sesuai strategi kategori dan prioritas PRD v2 |
+| **GET** | `/api/kelompok-tagihan/{id}` | Login (Aktif) | Detail kelompok tagihan beserta daftar anggota |
+| **PATCH** | `/api/kelompok-tagihan/{id}` | Login (Aktif) | Perbarui anggota/kunjungan utama kelompok (memulihkan anggota yang dilepas) |
+| **DELETE** | `/api/kelompok-tagihan/{id}` | Login (Aktif) | Urai (*dissolve*) kelompok tagihan dan pulihkan status seluruh anggota |
+| **GET** | `/api/saran-fragmentasi` | Login (Aktif) | Deteksi potensi fragmentasi rawat jalan (jarak antar poli $\le 7$ hari kalender atau frekuensi bulanan $\ge 3$) |
+| **GET** | `/api/dashboard/ringkasan` | Login (Aktif) | Agregasi dashboard berbasis SQL GROUP BY portabel (tanpa nilai rupiah) |
+| **GET** | `/api/dashboard/tren` | Login (Aktif) | Tren bulanan kasus potensi pending |
+| **GET** | `/api/export/kunjungan` | Login (Aktif) | Export data kunjungan ke Excel XLSX dengan proteksi *formula injection* |
+| **GET** | `/api/users` | Admin PIC | Daftar pengguna sistem |
+| **POST** | `/api/users` | Admin PIC | Tambah pengguna baru |
+| **PATCH** | `/api/users/{id}` | Admin PIC | Ubah data pengguna |
+| **PATCH** | `/api/users/{id}/status` | Admin PIC | Aktifkan / Nonaktifkan status akun pengguna |
+| **GET** | `/api/audit-log` | Admin PIC | Daftar jejak audit aktivitas sistem dengan filter entitas, aksi, dan rentang tanggal |
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+---
+
+## Konfigurasi Sistem (`config/sigapp.php`)
+
+| Kunci Konfigurasi | Nilai Bawaan | Deskripsi |
+| :--- | :--- | :--- |
+| `export_max_rows` | `20000` | Batas maksimum baris data yang diexport ke format XLSX |
+| `exclude_fragmentasi_default` | `['Hemodialisa', 'Fisioterapi', 'Terapi Wicara', 'Okupasi Terapi', 'Rehab Medik']` | Daftar nama jenis layanan yang secara otomatis diset `exclude_fragmentasi = true` saat dibuat oleh import |
+| `fragmentasi_batas_hari` | `7` | Ambang batas selisih hari kalender untuk deteksi klaster fragmentasi antar poliklinik |
+| `fragmentasi_min_kunjungan` | `3` | Ambang batas frekuensi kunjungan pasien dalam sebulan |
+| `fragmentasi_bulan_mode` | `'kalender'` | Mode penentuan periode sebulan untuk deteksi frekuensi: `'kalender'` (bulan kalender) atau `'rolling_30'` (30 hari bergerak) |
+| `fragmentasi_max_hari` | `92` | Rentang maksimal pencarian saran fragmentasi dalam hari |
+| `prioritas_placeholder` | `['Kunjungan Berulang' => 4, 'Penunjang Tidak Lengkap' => 5, 'Maladministrasi' => 6]` | Konfigurasi angka urutan prioritas kategori yang belum dikonfirmasi |
+
+> **Catatan Algoritma Saran Fragmentasi Jarak**:
+> Pembentukan klaster jarak fragmentasi bersifat beruntun (*consecutive*), di mana setiap kunjungan berurutan pada pasien yang sama dengan selisih tanggal kalender (`startOfDay`) $\le$ `batas_hari` akan dirangkai ke dalam satu klaster beruntun. Klaster hanya disarankan jika melibatkan minimal 2 poliklinik/jenis layanan yang berbeda.
+
+---
+
+## Asumsi Bisnis yang Belum Dikonfirmasi Pengusul (PRD v2)
+
+Hal-hal berikut diatur secara fleksibel melalui konfigurasi [`config/sigapp.php`](file:///f:/KULI-AHH/MAGANG/sigapp/config/sigapp.php) dan memerlukan konfirmasi pengusul untuk tahap operasional rumah sakit:
+1. **Definisi "Sebulan" pada Fragmentasi Penyakit Akut**:
+   * Diatur pada `sigapp.fragmentasi_bulan_mode`.
+   * Pilihan: bulan kalender (`'kalender'`) atau jendela 30 hari berjalan (`'rolling_30'`). Default sistem saat ini adalah `'kalender'`.
+2. **Daftar Poli Terapi / Rehabilitasi yang Dikecualikan dari Fragmentasi**:
+   * Diatur pada `sigapp.exclude_fragmentasi_default`.
+   * Layanan default: *Hemodialisa*, *Fisioterapi*, *Terapi Wicara*, *Okupasi Terapi*, dan *Rehab Medik*. Admin PIC dapat mengubah status `exclude_fragmentasi` per jenis layanan melalui API Master Data.
+3. **Urutan Prioritas Kategori 4–6**:
+   * Prioritas 1–3 telah dikonfirmasi (1: Pre Operasi & Pre Kemoterapi, 2: Laporan Tindakan, 3: Fragmentasi).
+   * Prioritas 4–6 saat ini menggunakan asumsi placeholder: Kunjungan Berulang (4), Penunjang Tidak Lengkap (5), dan Maladministrasi (6).

@@ -38,6 +38,7 @@ class Kunjungan extends Model
         'status_klaim_id',
         'status_klaim_sebelum_gabung_id',
         'potensi_pending_sebelum_gabung_id',
+        'sub_kategori_sebelum_gabung_id',
         'pic_id',
         'diinput_oleh_id',
         'kelompok_id',
@@ -101,6 +102,29 @@ class Kunjungan extends Model
             });
         }
 
+        if ($request->filled('sub_kategori_id')) {
+            $query->where('sub_kategori_id', $request->query('sub_kategori_id'));
+        }
+
+        if ($request->filled('sep_jenis')) {
+            $query->whereSepEfektif($request->query('sep_jenis'));
+        }
+
+        if ($request->has('sep_bersama')) {
+            $sepBersama = filter_var($request->query('sep_bersama'), FILTER_VALIDATE_BOOLEAN);
+            if ($sepBersama) {
+                $query->where('sep_jenis', 'valid')
+                    ->whereNotNull('no_sep')
+                    ->whereRaw('(SELECT count(*) FROM kunjungan as k2 WHERE k2.no_sep = kunjungan.no_sep) > 1');
+            } else {
+                $query->where(function ($q) {
+                    $q->where('sep_jenis', '!=', 'valid')
+                        ->orWhereNull('no_sep')
+                        ->orWhereRaw('(SELECT count(*) FROM kunjungan as k2 WHERE k2.no_sep = kunjungan.no_sep) <= 1');
+                });
+            }
+        }
+
         if ($request->filled('q')) {
             $search = trim($request->query('q'));
             $query->where(function ($q) use ($search) {
@@ -110,6 +134,22 @@ class Kunjungan extends Model
         }
 
         return $query;
+    }
+
+    /**
+     * Scope to eagerly compute count of visits sharing the same SEP without N+1.
+     */
+    public function scopeWithSepBersamaCount($query)
+    {
+        if (empty($query->getQuery()->columns)) {
+            $query->select('kunjungan.*');
+        }
+
+        return $query->selectSub(function ($q) {
+            $q->from('kunjungan as k2')
+                ->selectRaw('count(*)')
+                ->whereColumn('k2.no_sep', 'kunjungan.no_sep');
+        }, 'sep_kunjungan_count');
     }
 
     public function jenisLayanan(): BelongsTo
@@ -140,6 +180,11 @@ class Kunjungan extends Model
     public function potensiPendingSebelumGabung(): BelongsTo
     {
         return $this->belongsTo(PotensiPending::class, 'potensi_pending_sebelum_gabung_id');
+    }
+
+    public function subKategoriSebelumGabung(): BelongsTo
+    {
+        return $this->belongsTo(SubKategori::class, 'sub_kategori_sebelum_gabung_id');
     }
 
     public function pic(): BelongsTo

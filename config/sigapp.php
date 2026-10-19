@@ -16,6 +16,7 @@ return [
     'fragmentasi_batas_hari' => 7,
     'fragmentasi_min_kunjungan' => 3,
     'fragmentasi_bulan_mode' => 'kalender', // 'kalender' atau 'rolling_30' (aturan "sebulan" belum dikonfirmasi pengusul)
+    'fragmentasi_max_hari' => 92, // Rentang maksimal pencarian saran fragmentasi (hari)
 
     // Placeholder prioritas kategori yang belum dikonfirmasi
     'prioritas_placeholder' => [

@@ -21,6 +21,7 @@ class ExportController extends Controller
         $query = Kunjungan::with([
             'jenisLayanan:id,nama',
             'potensiPending:id,nama',
+            'subKategori:id,nama',
             'statusKendala:id,nama',
             'statusKlaim:id,nama',
             'pic:id,name',
@@ -63,8 +64,9 @@ class ExportController extends Controller
             'Tanggal Pelayanan',
             'Jenis Layanan',
             'No. SEP',
-            'SEP Valid',
+            'Jenis SEP',
             'Potensi Pending',
+            'Sub-kategori',
             'Kendala',
             'Tindak Lanjut',
             'PIC',
@@ -77,7 +79,7 @@ class ExportController extends Controller
         $sheet->fromArray($headers, null, 'A1');
 
         // Style headers bold
-        $sheet->getStyle('A1:P1')->getFont()->setBold(true);
+        $sheet->getStyle('A1:Q1')->getFont()->setBold(true);
 
         $rowIdx = 2;
         foreach ($visits as $index => $v) {
@@ -88,15 +90,16 @@ class ExportController extends Controller
             $sheet->setCellValueExplicit("E{$rowIdx}", (string) ($v->tgl_registrasi ? $v->tgl_registrasi->format('Y-m-d H:i') : ''), DataType::TYPE_STRING);
             $sheet->setCellValueExplicit("F{$rowIdx}", (string) ($v->jenisLayanan ? $v->jenisLayanan->nama : ''), DataType::TYPE_STRING);
             $sheet->setCellValueExplicit("G{$rowIdx}", (string) ($v->no_sep ?? ''), DataType::TYPE_STRING);
-            $sheet->setCellValueExplicit("H{$rowIdx}", (string) ($v->sep_valid ? 'Valid' : 'Tidak Valid'), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("H{$rowIdx}", (string) ($v->sep_efektif ?? ''), DataType::TYPE_STRING);
             $sheet->setCellValueExplicit("I{$rowIdx}", (string) ($v->potensiPending ? $v->potensiPending->nama : ''), DataType::TYPE_STRING);
-            $sheet->setCellValueExplicit("J{$rowIdx}", (string) ($v->kendala ?? ''), DataType::TYPE_STRING);
-            $sheet->setCellValueExplicit("K{$rowIdx}", (string) ($v->tindak_lanjut ?? ''), DataType::TYPE_STRING);
-            $sheet->setCellValueExplicit("L{$rowIdx}", (string) ($v->pic ? $v->pic->name : ''), DataType::TYPE_STRING);
-            $sheet->setCellValueExplicit("M{$rowIdx}", (string) ($v->statusKendala ? $v->statusKendala->nama : ''), DataType::TYPE_STRING);
-            $sheet->setCellValueExplicit("N{$rowIdx}", (string) ($v->statusKlaim ? $v->statusKlaim->nama : ''), DataType::TYPE_STRING);
-            $sheet->setCellValueExplicit("O{$rowIdx}", (string) ($v->kelompok_id ? "Kelompok #{$v->kelompok_id} ({$v->peran_gabung})" : '-'), DataType::TYPE_STRING);
-            $sheet->setCellValueExplicit("P{$rowIdx}", (string) ($v->tarif !== null ? (string) (float) $v->tarif : ''), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("J{$rowIdx}", (string) ($v->subKategori ? $v->subKategori->nama : ''), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("K{$rowIdx}", (string) ($v->kendala ?? ''), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("L{$rowIdx}", (string) ($v->tindak_lanjut ?? ''), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("M{$rowIdx}", (string) ($v->pic ? $v->pic->name : ''), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("N{$rowIdx}", (string) ($v->statusKendala ? $v->statusKendala->nama : ''), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("O{$rowIdx}", (string) ($v->statusKlaim ? $v->statusKlaim->nama : ''), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("P{$rowIdx}", (string) ($v->kelompok_id ? "Kelompok #{$v->kelompok_id} ({$v->peran_gabung})" : '-'), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit("Q{$rowIdx}", (string) ($v->tarif !== null ? (string) (float) $v->tarif : ''), DataType::TYPE_STRING);
             $rowIdx++;
         }
 

@@ -21,6 +21,9 @@ class AuditLogController extends Controller
         if ($request->filled('entitas_id')) {
             $query->where('entitas_id', $request->query('entitas_id'));
         }
+        if ($request->filled('aksi')) {
+            $query->where('aksi', $request->query('aksi'));
+        }
         if ($request->filled('user_id')) {
             $query->where('user_id', $request->query('user_id'));
         }

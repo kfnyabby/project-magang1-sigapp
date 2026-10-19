@@ -48,6 +48,8 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
         Route::get('{id}', [KunjunganController::class, 'show']);
         Route::patch('{id}', [KunjunganController::class, 'update']);
         Route::get('{id}/riwayat-pasien', [KunjunganController::class, 'riwayatPasien']);
+        Route::post('{id}/sep-override', [KunjunganController::class, 'setSepOverride']);
+        Route::delete('{id}/sep-override', [KunjunganController::class, 'removeSepOverride']);
     });
 
     // Kelompok Tagihan
