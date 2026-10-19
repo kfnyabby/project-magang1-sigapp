@@ -1,0 +1,227 @@
+import React, { useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { X, ShieldAlert, Loader2 } from 'lucide-react';
+import { Kunjungan } from '@/api/types';
+import { kunjunganApi } from '@/api/endpoints';
+import { useToast } from '@/components/ui/Toast';
+import { ApiError, ValidationError } from '@/api/client';
+
+import { useDialogAccessibility } from '@/lib/useDialogAccessibility';
+
+const sepOverrideSchema = z.object({
+  status: z.enum(['rawat_inap_dikecualikan', 'valid_manual'], {
+    required_error: 'Status override wajib dipilih.',
+  }),
+  alasan: z
+    .string()
+    .trim()
+    .min(5, 'Alasan wajib diisi, minimal 5 karakter.'),
+});
+
+type SepOverrideFormData = z.infer<typeof sepOverrideSchema>;
+
+interface SepOverrideDialogProps {
+  isOpen: boolean;
+  onClose: () => void;
+  kunjungan: Kunjungan | null;
+  onSuccess: (updated: {
+    sep_jenis: 'valid' | 'rawat_inap' | 'tidak_valid';
+    sep_override: {
+      status: string;
+      alasan: string;
+      oleh: string;
+      pada: string;
+    };
+    version: number;
+  }) => void;
+}
+
+export const SepOverrideDialog: React.FC<SepOverrideDialogProps> = ({
+  isOpen,
+  onClose,
+  kunjungan,
+  onSuccess,
+}) => {
+  const { addToast } = useToast();
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<SepOverrideFormData>({
+    resolver: zodResolver(sepOverrideSchema),
+    defaultValues: {
+      status: 'valid_manual',
+      alasan: '',
+    },
+  });
+
+  useDialogAccessibility({ isOpen, onClose });
+
+  if (!isOpen || !kunjungan) return null;
+
+  const onSubmit = async (values: SepOverrideFormData) => {
+    setIsSubmitting(true);
+    setServerError(null);
+
+    try {
+      const res = await kunjunganApi.setSepOverride(kunjungan.id, {
+        status: values.status,
+        alasan: values.alasan,
+        version: kunjungan.version,
+      });
+
+      addToast({
+        type: 'success',
+        title: 'Override Berhasil',
+        message: 'Status SEP berhasil ditandai oleh PIC.',
+      });
+
+      reset();
+      onSuccess(res);
+      onClose();
+    } catch (err: unknown) {
+      if (err instanceof ValidationError) {
+        setServerError(err.errors.alasan?.[0] || err.message);
+      } else if (err instanceof ApiError) {
+        setServerError(err.message);
+      } else {
+        setServerError('Terjadi kesalahan saat menyimpan override SEP.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-[1px] animate-in fade-in duration-150"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="override-dialog-title"
+    >
+      <div className="bg-white rounded-card border border-border shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-surface">
+          <div className="flex items-center gap-2 text-ink">
+            <ShieldAlert className="w-5 h-5 text-teal" />
+            <h3 id="override-dialog-title" className="text-sm font-bold text-ink">
+              Tandai Jenis SEP (Override PIC)
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-ink-secondary hover:text-ink p-1 rounded-control transition-colors"
+            aria-label="Tutup modal"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Content & Form */}
+        <form onSubmit={handleSubmit(onSubmit)} className="p-5 space-y-4 text-xs">
+          <div className="bg-surface-tableHeader p-3 rounded-control text-ink-secondary space-y-1 border border-border/60">
+            <div>
+              <span className="font-semibold text-ink">Pasien:</span>{' '}
+              {kunjungan.nama_pasien} ({kunjungan.no_rm})
+            </div>
+            <div>
+              <span className="font-semibold text-ink">No. SEP:</span>{' '}
+              <span className="font-mono text-ink">{kunjungan.no_sep || '—'}</span>
+            </div>
+          </div>
+
+          {serverError && (
+            <div className="p-3 bg-[#FBE0DC] border border-[#F2B0A8] text-[#9B1C12] rounded-control">
+              {serverError}
+            </div>
+          )}
+
+          {/* Status Override */}
+          <div className="space-y-1.5">
+            <label className="block font-semibold text-ink">
+              Pilih Status Override <span className="text-bad">*</span>
+            </label>
+            <div className="space-y-2 mt-1">
+              <label className="flex items-start gap-2.5 p-2.5 rounded-control border border-border hover:bg-surface cursor-pointer">
+                <input
+                  type="radio"
+                  value="valid_manual"
+                  {...register('status')}
+                  className="mt-0.5 text-teal focus:ring-teal"
+                />
+                <div>
+                  <div className="font-medium text-ink">Valid manual</div>
+                  <div className="text-[11px] text-ink-secondary">
+                    Diakui sah dan diverifikasi oleh PIC sebagai SEP rawat jalan valid.
+                  </div>
+                </div>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-control border border-border hover:bg-surface cursor-pointer">
+                <input
+                  type="radio"
+                  value="rawat_inap_dikecualikan"
+                  {...register('status')}
+                  className="mt-0.5 text-teal focus:ring-teal"
+                />
+                <div>
+                  <div className="font-medium text-ink">Rawat inap, dikecualikan</div>
+                  <div className="text-[11px] text-ink-secondary">
+                    SEP rawat inap yang dikecualikan dari kelompok tagihan rawat jalan.
+                  </div>
+                </div>
+              </label>
+            </div>
+            {errors.status && (
+              <p className="text-[11px] text-bad mt-1">{errors.status.message}</p>
+            )}
+          </div>
+
+          {/* Alasan */}
+          <div className="space-y-1.5">
+            <label htmlFor="alasan-override" className="block font-semibold text-ink">
+              Alasan Override <span className="text-bad">*</span>
+            </label>
+            <textarea
+              id="alasan-override"
+              rows={3}
+              placeholder="Tuliskan alasan verifikasi manual (minimal 5 karakter)..."
+              {...register('alasan')}
+              className="w-full bg-white border border-border rounded-control p-2.5 text-ink placeholder:text-ink-secondary/60 focus:outline-none focus:ring-1 focus:ring-teal text-xs"
+            />
+            {errors.alasan && (
+              <p className="text-[11px] text-bad">{errors.alasan.message}</p>
+            )}
+          </div>
+
+          {/* Actions */}
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSubmitting}
+              className="px-3.5 py-1.5 bg-white border border-border hover:bg-surface text-ink font-medium rounded-control transition-colors"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-teal hover:bg-teal-hover active:bg-teal text-white font-medium rounded-control shadow-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Simpan override
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

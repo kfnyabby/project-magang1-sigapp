@@ -125,6 +125,14 @@ class Kunjungan extends Model
             }
         }
 
+        if ($request->filled('peran_gabung')) {
+            $query->where('peran_gabung', $request->query('peran_gabung'));
+        }
+
+        if ($request->filled('kelompok_id')) {
+            $query->where('kelompok_id', $request->query('kelompok_id'));
+        }
+
         if ($request->filled('q')) {
             $search = trim($request->query('q'));
             $query->where(function ($q) use ($search) {

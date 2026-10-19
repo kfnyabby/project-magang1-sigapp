@@ -79,9 +79,26 @@ class KunjunganResource extends JsonResource
             'pic' => $this->pic ? [
                 'id' => $this->pic->id,
                 'name' => $this->pic->name,
+                'no_whatsapp' => $this->pic->no_whatsapp,
             ] : null,
             'kelompok_id' => $this->kelompok_id,
             'peran_gabung' => $this->peran_gabung,
+            'kelompok' => $this->when($this->relationLoaded('kelompokTagihan'), function () {
+                if (! $this->kelompok_id || ! $this->kelompokTagihan) {
+                    return null;
+                }
+                $kt = $this->kelompokTagihan;
+                return [
+                    'id' => $kt->id,
+                    'potensi_pending' => $kt->potensiPending ? [
+                        'id' => $kt->potensiPending->id,
+                        'nama' => $kt->potensiPending->nama,
+                    ] : null,
+                    'strategi_gabung' => $kt->potensiPending?->strategi_gabung,
+                    'kunjungan_utama_id' => $kt->kunjungan_utama_id,
+                    'alasan_pemilihan_utama' => $kt->alasan_pemilihan_utama,
+                ];
+            }),
             'tarif' => $this->tarif !== null ? (float) $this->tarif : null,
             'version' => (int) $this->version,
         ];

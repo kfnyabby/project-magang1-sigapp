@@ -24,7 +24,7 @@ class KunjunganController extends Controller
             'subKategori:id,nama',
             'statusKendala:id,nama',
             'statusKlaim:id,nama',
-            'pic:id,name',
+            'pic:id,name,no_whatsapp',
             'sepOverrideOleh:id,name',
         ])
             ->withSepBersamaCount()
@@ -55,8 +55,9 @@ class KunjunganController extends Controller
             'subKategori:id,nama',
             'statusKendala:id,nama',
             'statusKlaim:id,nama',
-            'pic:id,name',
+            'pic:id,name,no_whatsapp',
             'sepOverrideOleh:id,name',
+            'kelompokTagihan.potensiPending:id,nama,strategi_gabung',
             'kelompokTagihan.anggota',
         ])
             ->withSepBersamaCount()
@@ -279,8 +280,9 @@ class KunjunganController extends Controller
             'subKategori:id,nama',
             'statusKendala:id,nama',
             'statusKlaim:id,nama',
-            'pic:id,name',
+            'pic:id,name,no_whatsapp',
             'sepOverrideOleh:id,name',
+            'kelompokTagihan.potensiPending:id,nama,strategi_gabung',
         ]);
 
         return response()->json(new KunjunganResource($kunjungan));
@@ -451,8 +453,11 @@ class KunjunganController extends Controller
             ], 404);
         }
 
-        $query = Kunjungan::with(['jenisLayanan:id,nama', 'statusKlaim:id,nama'])
-            ->where('no_rm', $targetVisit->no_rm);
+        $query = Kunjungan::with([
+            'jenisLayanan:id,nama',
+            'statusKlaim:id,nama',
+            'potensiPending:id,nama,prioritas',
+        ])->where('no_rm', $targetVisit->no_rm);
 
         if ($request->filled('dari')) {
             $query->whereDate('tgl_registrasi', '>=', $request->query('dari'));
@@ -466,13 +471,25 @@ class KunjunganController extends Controller
         $formatted = $visits->map(fn ($v) => [
             'id' => $v->id,
             'tgl_registrasi' => $v->tgl_registrasi ? $v->tgl_registrasi->format('Y-m-d H:i') : null,
+            'no_rm' => $v->no_rm,
+            'nama_pasien' => $v->nama_pasien,
             'jenis_layanan' => $v->jenisLayanan ? $v->jenisLayanan->nama : null,
+            'no_sep' => $v->no_sep,
+            'sep_jenis' => $v->sep_jenis,
+            'sep_efektif' => $v->sep_efektif,
             'status_klaim' => $v->statusKlaim ? $v->statusKlaim->nama : null,
             'kelompok_id' => $v->kelompok_id,
+            'tarif' => $v->tarif !== null ? (float) $v->tarif : null,
+            'potensi_pending' => $v->potensiPending ? [
+                'id' => $v->potensiPending->id,
+                'nama' => $v->potensiPending->nama,
+                'prioritas' => $v->potensiPending->prioritas,
+            ] : null,
         ]);
 
         return response()->json([
             'no_rm' => $targetVisit->no_rm,
+            'nama_pasien' => $targetVisit->nama_pasien,
             'data' => $formatted,
         ]);
     }

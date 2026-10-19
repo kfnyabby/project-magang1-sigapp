@@ -35,6 +35,9 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
     // Master Data (Read: All Users)
     Route::get('master/{resource}', [MasterDataController::class, 'index']);
 
+    // User Options (Dropdown PIC for all authenticated active users)
+    Route::get('users/options', [UserController::class, 'options']);
+
     // NUHA Import
     Route::prefix('imports')->group(function () {
         Route::post('preview', [ImportController::class, 'preview']);

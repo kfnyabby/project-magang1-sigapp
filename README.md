@@ -88,11 +88,12 @@ Semua endpoint dilindungi oleh `auth:sanctum` dan middleware `EnsureUserIsActive
 | **GET** | `/api/dashboard/ringkasan` | Login (Aktif) | Agregasi dashboard berbasis SQL GROUP BY portabel (tanpa nilai rupiah) |
 | **GET** | `/api/dashboard/tren` | Login (Aktif) | Tren bulanan kasus potensi pending |
 | **GET** | `/api/export/kunjungan` | Login (Aktif) | Export data kunjungan ke Excel XLSX dengan proteksi *formula injection* |
-| **GET** | `/api/users` | Admin PIC | Daftar pengguna sistem |
-| **POST** | `/api/users` | Admin PIC | Tambah pengguna baru |
-| **PATCH** | `/api/users/{id}` | Admin PIC | Ubah data pengguna |
+| **GET** | `/api/users/options` | Login (Aktif) | Daftar pengguna aktif untuk dropdown PIC (memuat `id`, `name`, `no_whatsapp`) |
+| **GET** | `/api/users` | Admin PIC | Daftar pengguna sistem (memuat `id`, `name`, `username`, `role`, `no_whatsapp`, `is_active`) |
+| **POST** | `/api/users` | Admin PIC | Tambah pengguna baru (menerima `name`, `username`, `password`, `role`, `no_whatsapp`) |
+| **PATCH** | `/api/users/{id}` | Admin PIC | Ubah data pengguna (nama, role, password, `no_whatsapp`) |
 | **PATCH** | `/api/users/{id}/status` | Admin PIC | Aktifkan / Nonaktifkan status akun pengguna |
-| **GET** | `/api/audit-log` | Admin PIC | Daftar jejak audit aktivitas sistem dengan filter entitas, aksi, dan rentang tanggal |
+| **GET** | `/api/audit-log` | Admin PIC | Daftar jejak audit aktivitas sistem dengan filter entitas, aksi, dan rentang tanggal (nomor WhatsApp tersimpan masked) |
 
 ---
 

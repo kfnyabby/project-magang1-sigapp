@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Support\PhoneNormalizer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -16,8 +17,23 @@ class UserController extends Controller
      */
     public function index(): JsonResponse
     {
-        $users = User::select(['id', 'name', 'username', 'role', 'is_active'])
+        $users = User::select(['id', 'name', 'username', 'role', 'no_whatsapp', 'is_active'])
             ->orderBy('id', 'asc')
+            ->get();
+
+        return response()->json([
+            'data' => $users,
+        ]);
+    }
+
+    /**
+     * Get list of active users for dropdown (All authenticated active users).
+     */
+    public function options(): JsonResponse
+    {
+        $users = User::select(['id', 'name', 'no_whatsapp'])
+            ->where('is_active', true)
+            ->orderBy('name', 'asc')
             ->get();
 
         return response()->json([
@@ -30,13 +46,21 @@ class UserController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
+        if ($request->has('no_whatsapp')) {
+            $request->merge([
+                'no_whatsapp' => PhoneNormalizer::normalizeMobileId($request->input('no_whatsapp')),
+            ]);
+        }
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'username' => ['required', 'string', 'max:255', 'unique:users,username'],
             'password' => ['required', 'string', 'min:6'],
             'role' => ['required', 'string', Rule::in(['pic', 'admin_pic'])],
+            'no_whatsapp' => ['nullable', 'string', 'regex:/^628\d{8,12}$/'],
         ], [
             'username.unique' => 'Username sudah dipakai.',
+            'no_whatsapp.regex' => 'Nomor WhatsApp tidak valid. Contoh: 0812-3456-7890',
         ]);
 
         $user = User::create([
@@ -44,6 +68,7 @@ class UserController extends Controller
             'username' => $validated['username'],
             'password' => Hash::make($validated['password']),
             'role' => $validated['role'],
+            'no_whatsapp' => $validated['no_whatsapp'] ?? null,
             'is_active' => true,
         ]);
 
@@ -57,6 +82,7 @@ class UserController extends Controller
                 'name' => $user->name,
                 'username' => $user->username,
                 'role' => $user->role,
+                'no_whatsapp' => PhoneNormalizer::mask($user->no_whatsapp),
                 'is_active' => $user->is_active,
             ],
         ]);
@@ -66,26 +92,37 @@ class UserController extends Controller
             'name' => $user->name,
             'username' => $user->username,
             'role' => $user->role,
+            'no_whatsapp' => $user->no_whatsapp,
             'is_active' => $user->is_active,
         ], 201);
     }
 
     /**
-     * Update user details (name, role, password).
+     * Update user details (name, role, password, no_whatsapp).
      */
     public function update(Request $request, int $id): JsonResponse
     {
         $user = User::findOrFail($id);
 
+        if ($request->has('no_whatsapp')) {
+            $request->merge([
+                'no_whatsapp' => PhoneNormalizer::normalizeMobileId($request->input('no_whatsapp')),
+            ]);
+        }
+
         $validated = $request->validate([
             'name' => ['sometimes', 'string', 'max:255'],
             'role' => ['sometimes', 'string', Rule::in(['pic', 'admin_pic'])],
             'password' => ['sometimes', 'nullable', 'string', 'min:6'],
+            'no_whatsapp' => ['sometimes', 'nullable', 'string', 'regex:/^628\d{8,12}$/'],
+        ], [
+            'no_whatsapp.regex' => 'Nomor WhatsApp tidak valid. Contoh: 0812-3456-7890',
         ]);
 
         $oldData = [
             'name' => $user->name,
             'role' => $user->role,
+            'no_whatsapp' => PhoneNormalizer::mask($user->no_whatsapp),
         ];
 
         if (isset($validated['name'])) {
@@ -112,6 +149,10 @@ class UserController extends Controller
             $user->tokens()->delete();
         }
 
+        if ($request->has('no_whatsapp')) {
+            $user->no_whatsapp = $validated['no_whatsapp'] ?? null;
+        }
+
         $user->save();
 
         AuditLog::create([
@@ -123,6 +164,7 @@ class UserController extends Controller
             'nilai_baru' => [
                 'name' => $user->name,
                 'role' => $user->role,
+                'no_whatsapp' => PhoneNormalizer::mask($user->no_whatsapp),
             ],
         ]);
 
@@ -130,6 +172,7 @@ class UserController extends Controller
             'id' => $user->id,
             'name' => $user->name,
             'role' => $user->role,
+            'no_whatsapp' => $user->no_whatsapp,
         ]);
     }
 
