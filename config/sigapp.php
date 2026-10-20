@@ -24,4 +24,9 @@ return [
         'Penunjang Tidak Lengkap' => 5,
         'Maladministrasi' => 6,
     ],
+
+    // Bendera fitur: izinkan hapus semua kunjungan (default true di local/testing, false di lingkungan lain)
+    'allow_delete_all' => env('SIGAPP_ALLOW_DELETE_ALL') !== null
+        ? filter_var(env('SIGAPP_ALLOW_DELETE_ALL'), FILTER_VALIDATE_BOOLEAN)
+        : in_array(env('APP_ENV', 'local'), ['local', 'testing']),
 ];

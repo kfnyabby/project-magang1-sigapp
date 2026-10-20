@@ -638,6 +638,12 @@ class KunjunganController extends Controller
      */
     public function destroyAll(Request $request): JsonResponse
     {
+        if (! config('sigapp.allow_delete_all', false)) {
+            return response()->json([
+                'message' => 'Fitur hapus semua dinonaktifkan di lingkungan ini.',
+            ], 403);
+        }
+
         $validated = $request->validate([
             'konfirmasi' => ['required', 'string'],
         ], [

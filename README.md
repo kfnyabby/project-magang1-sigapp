@@ -135,6 +135,7 @@ Semua endpoint dilindungi oleh `auth:sanctum` dan middleware `EnsureUserIsActive
 | `fragmentasi_bulan_mode` | `'kalender'` | Mode penentuan periode sebulan untuk deteksi frekuensi: `'kalender'` (bulan kalender) atau `'rolling_30'` (30 hari bergerak) |
 | `fragmentasi_max_hari` | `92` | Rentang maksimal pencarian saran fragmentasi dalam hari |
 | `prioritas_placeholder` | `['Kunjungan Berulang' => 4, 'Penunjang Tidak Lengkap' => 5, 'Maladministrasi' => 6]` | Konfigurasi angka urutan prioritas kategori yang belum dikonfirmasi |
+| `allow_delete_all` | `true` (local/testing) / `false` (lainnya) | Bendera fitur untuk mengizinkan penghapusan seluruh data kasus (`SIGAPP_ALLOW_DELETE_ALL`) |
 
 > **Catatan Algoritma Saran Fragmentasi Jarak**:
 > Pembentukan klaster jarak fragmentasi bersifat beruntun (*consecutive*), di mana setiap kunjungan berurutan pada pasien yang sama dengan selisih tanggal kalender (`startOfDay`) $\le$ `batas_hari` akan dirangkai ke dalam satu klaster beruntun. Klaster hanya disarankan jika melibatkan minimal 2 poliklinik/jenis layanan yang berbeda.
@@ -153,3 +154,101 @@ Hal-hal berikut diatur secara fleksibel melalui konfigurasi [`config/sigapp.php`
 3. **Urutan Prioritas Kategori 4–6**:
    * Prioritas 1–3 telah dikonfirmasi (1: Pre Operasi & Pre Kemoterapi, 2: Laporan Tindakan, 3: Fragmentasi).
    * Prioritas 4–6 saat ini menggunakan asumsi placeholder: Kunjungan Berulang (4), Penunjang Tidak Lengkap (5), dan Maladministrasi (6).
+
+---
+
+## Deploy Demo (Vercel + Railway + Supabase)
+
+Arsitektur deployment demo SIGAPP:
+* **Frontend**: Vercel (SPA static build dari `sigapp-web`, rewrite rute ke `index.html` via `vercel.json`)
+* **Backend**: Railway (Docker container berbasis `dunglas/frankenphp:1-php8.3` dengan Caddy webserver bawaan)
+* **Database**: Supabase PostgreSQL terkelola
+
+### 1. Urutan Langkah Deployment
+
+#### Langkah A: Database (Supabase)
+1. Buat proyek baru di [Supabase](https://supabase.com).
+2. Dapatkan kredensial koneksi PostgreSQL pada menu **Project Settings > Database**:
+   - Host: `aws-0-ap-southeast-1.pooler.supabase.com`
+   - Port: `5432` (Session mode untuk migrasi & DDL) atau `6543` (Transaction mode dengan `DB_EMULATE_PREPARES=true`)
+   - Database: `postgres`
+   - User: `postgres.[PROJECT_REF]`
+   - Password: `[YOUR_PASSWORD]`
+   - SSL Mode: `require`
+
+#### Langkah B: Backend (Railway)
+1. Buat proyek baru di [Railway](https://railway.app) dan pilih **Deploy from GitHub repo**.
+2. Railway otomatis mendeteksi [`railway.json`](file:///f:/KULI-AHH/MAGANG/sigapp/railway.json) di akar repositori dengan konfigurasi:
+   - `builder`: `DOCKERFILE`
+   - `healthcheckPath`: `/up` (Laravel 11 health check)
+   - `healthcheckTimeout`: 100
+   - `restartPolicyType`: `ON_FAILURE`
+3. Buka tab **Variables** pada service backend dan masukkan variabel lingkungan (lihat tabel variabel backend di bawah).
+   - Generate `APP_KEY` dengan menjalankan `php artisan key:generate --show` di mesin lokal.
+   - Set `RUN_MIGRATIONS=true` untuk mengeksekusi `php artisan migrate --force` secara otomatis saat container start.
+4. Buka tab **Settings > Networking** dan klik **Generate Domain** untuk mendapatkan URL publik backend (contoh: `https://sigapp-backend.up.railway.app`).
+5. Port listening: Railway menyediakan port dinamis via environment variable `$PORT`. Skrip [`docker/start.sh`](file:///f:/KULI-AHH/MAGANG/sigapp/docker/start.sh) mengekspor `SERVER_NAME=":${PORT:-8080}"`, sehingga Caddy server bawaan FrankenPHP langsung mengikat port tersebut.
+
+#### Langkah C: Frontend (Vercel)
+1. Import repositori GitHub di [Vercel](https://vercel.com).
+2. Tentukan **Root Directory** ke folder `sigapp-web`.
+3. Framework Preset: **Vite**.
+4. Tambahkan Environment Variable:
+   - `VITE_API_URL`: URL Backend Railway Anda beserta prefix `/api` (contoh: `https://sigapp-backend.up.railway.app/api`).
+5. Klik **Deploy**. File [`sigapp-web/vercel.json`](file:///f:/KULI-AHH/MAGANG/sigapp/sigapp-web/vercel.json) memastikan semua rute navigasi client-side SPA di-rewrite ke `/index.html`.
+6. Salin domain frontend yang diberikan oleh Vercel (contoh: `https://sigapp.vercel.app`), lalu perbarui variabel `FRONTEND_URL` pada Railway Backend agar permintaan API tidak terblokir CORS.
+
+---
+
+### 2. Verifikasi Teknis Dockerfile & FrankenPHP
+
+Berdasarkan verifikasi repositori dan dokumentasi resmi `dunglas/frankenphp` (PHP 8.3):
+* **Path Caddyfile Bawaan Image**:
+  - Image `dunglas/frankenphp:1-php8.3` meletakkan Caddyfile utama di `/etc/caddy/Caddyfile` yang dihubungkan (*hard link*) ke `/etc/frankenphp/Caddyfile`.
+  - Caddyfile bawaan memuat blok konfigurasi `{$SERVER_NAME:localhost}` dan mengatur document root ke `{$SERVER_ROOT:public/}`.
+* **Base ENTRYPOINT dan CMD Image**:
+  - `ENTRYPOINT`: `/usr/local/bin/docker-php-entrypoint` (yang memanggil `frankenphp run "$@"`).
+  - `CMD`: `["--config", "/etc/frankenphp/Caddyfile", "--adapter", "caddyfile"]`.
+* **Mekanisme Eksekusi `docker/start.sh`**:
+  - Skrip membaca `$PORT` dari Railway (default `8080` bila kosong) dan mengekspor `SERVER_NAME=":${PORT:-8080}"`.
+  - Jika `RUN_MIGRATIONS=true`, skrip menjalankan `php artisan migrate --force`.
+  - Menjalankan FrankenPHP dengan perintah: `exec frankenphp run --config /etc/caddy/Caddyfile` yang secara resmi memuat Caddyfile bawaan image.
+* **Ukuran Upload File**:
+  - Dikonfigurasi sebesar `12M` (`upload_max_filesize = 12M` dan `post_max_size = 12M`) via `/usr/local/etc/php/conf.d/sigapp.ini` agar berkas excel import SIMRS berukuran sedang dapat diproses.
+* **Caching Config/Route**:
+  - Sesuai panduan arsitektur PRD/AGENTS.md, `config:cache` dan `route:cache` **TIDAK dijalankan** di dalam build Dockerfile, agar seluruh variabel lingkungan dapat dibaca dinamis saat runtime container.
+
+---
+
+### 3. Tabel Variabel Lingkungan
+
+#### Variabel Backend (Railway)
+
+| Variabel | Contoh Nilai | Wajib | Keterangan |
+| :--- | :--- | :---: | :--- |
+| `APP_NAME` | `SIGAPP` | Tidak | Nama aplikasi |
+| `APP_ENV` | `production` | Ya | Lingkungan aplikasi |
+| `APP_DEBUG` | `false` | Ya | Mode debug (wajib `false` di produksi) |
+| `APP_KEY` | `base64:xxx...` | Ya | Application encryption key (`php artisan key:generate --show`) |
+| `APP_URL` | `https://sigapp-backend.up.railway.app` | Ya | URL publik backend di Railway |
+| `FRONTEND_URL` | `https://sigapp.vercel.app` | Ya | URL origin frontend untuk whitelist CORS (dapat lebih dari satu, dipisah koma) |
+| `DB_CONNECTION` | `pgsql` | Ya | Driver database PostgreSQL |
+| `DB_HOST` | `aws-0-ap-southeast-1.pooler.supabase.com` | Ya | Host database Supabase |
+| `DB_PORT` | `5432` atau `6543` | Ya | Port database (5432 session, 6543 pgbouncer) |
+| `DB_DATABASE` | `postgres` | Ya | Nama database |
+| `DB_USERNAME` | `postgres.projectref` | Ya | Username database Supabase |
+| `DB_PASSWORD` | `your-secure-password` | Ya | Password database Supabase |
+| `DB_SSLMODE` | `require` | Ya | Mode SSL koneksi PostgreSQL (wajib `require` untuk Supabase) |
+| `DB_EMULATE_PREPARES` | `false` | Opsional | Set `true` bila menggunakan transaction pooler (port 6543) |
+| `CACHE_STORE` | `database` | Ya | Penyimpanan cache Laravel |
+| `LOG_CHANNEL` | `stderr` | Ya | Output log dialirkan ke standard error untuk ditangkap dashboard Railway |
+| `RUN_MIGRATIONS` | `true` | Opsional | Eksekusi otomatis `php artisan migrate --force` saat container start |
+| `SEED_ADMIN_PASSWORD` | `AdminKuat123!` | Opsional | Password awal akun admin saat database di-seed pertama kali |
+| `SIGAPP_ALLOW_DELETE_ALL` | `false` | Opsional | Bendera fitur hapus semua data (default `false` di produksi demi keamanan data) |
+
+#### Variabel Frontend (Vercel)
+
+| Variabel | Contoh Nilai | Wajib | Keterangan |
+| :--- | :--- | :---: | :--- |
+| `VITE_API_URL` | `https://sigapp-backend.up.railway.app/api` | Ya | URL root endpoint API backend SIGAPP |
+

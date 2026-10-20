@@ -531,6 +531,37 @@ describe('TabelKasusPage', () => {
 
     expect(await screen.findByText(/Seluruh Data Dihapus/i)).toBeInTheDocument();
   });
+
+  it('menampilkan pesan error dari backend di dialog Hapus Semua ketika fitur hapus semua dinonaktifkan (403)', async () => {
+    server.use(
+      http.delete('*/kunjungan/semua', () => {
+        return HttpResponse.json(
+          { message: 'Fitur hapus semua dinonaktifkan di lingkungan ini.' },
+          { status: 403 }
+        );
+      })
+    );
+
+    renderTabelKasus('/kasus', 'admin_pic');
+
+    await screen.findByText('Pasien Contoh A');
+
+    const deleteAllBtn = screen.getByRole('button', { name: /Hapus Semua Data/i });
+    await userEvent.click(deleteAllBtn);
+
+    const dialog = screen.getByRole('dialog', { name: /Hapus Seluruh Data Kunjungan/i });
+    expect(dialog).toBeInTheDocument();
+
+    const input = screen.getByPlaceholderText('HAPUS SEMUA DATA');
+    await userEvent.type(input, 'HAPUS SEMUA DATA');
+
+    const confirmBtn = within(dialog).getByRole('button', { name: /Ya, Hapus Semua Data/i });
+    await userEvent.click(confirmBtn);
+
+    expect(
+      await within(dialog).findByText('Fitur hapus semua dinonaktifkan di lingkungan ini.')
+    ).toBeInTheDocument();
+  });
 });
 
 
