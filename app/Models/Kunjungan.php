@@ -134,10 +134,17 @@ class Kunjungan extends Model
         }
 
         if ($request->filled('q')) {
-            $search = trim($request->query('q'));
-            $query->where(function ($q) use ($search) {
-                $q->where('no_rm', 'like', "%{$search}%")
-                    ->orWhere('nama_pasien', 'like', "%{$search}%");
+            $rawSearch = (string) $request->query('q');
+            $lower = mb_strtolower(trim($rawSearch));
+            $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $lower);
+            $term = "%{$escaped}%";
+
+            $isSqlite = \Illuminate\Support\Facades\DB::connection()->getDriverName() === 'sqlite';
+            $escapeClause = $isSqlite ? " ESCAPE '\\'" : '';
+
+            $query->where(function ($q) use ($term, $escapeClause) {
+                $q->whereRaw("LOWER(no_rm) LIKE ?{$escapeClause}", [$term])
+                    ->orWhereRaw("LOWER(nama_pasien) LIKE ?{$escapeClause}", [$term]);
             });
         }
 

@@ -53,9 +53,36 @@ Data kunjungan diimport dari file export SIMRS (NUHA) untuk memantau, mengelompo
 
 Setiap perubahan fitur diuji dengan data sintetis (tanpa menggunakan data pasien asli).
 
+### 1. Menjalankan Test di SQLite (Default)
 ```bash
 php artisan test
 ```
+
+### 2. Menjalankan Test di PostgreSQL
+Pastikan database uji (misalnya `sigapp_test`) telah tersedia pada server PostgreSQL lokal atau Supabase.
+
+**Linux / macOS / Bash:**
+```bash
+DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=sigapp_test DB_USERNAME=postgres DB_PASSWORD=your_password php artisan test
+```
+
+**Windows (PowerShell):**
+```powershell
+$env:DB_CONNECTION="pgsql"; $env:DB_HOST="127.0.0.1"; $env:DB_PORT="5432"; $env:DB_DATABASE="sigapp_test"; $env:DB_USERNAME="postgres"; $env:DB_PASSWORD="your_password"; php artisan test
+```
+
+### 3. Catatan Penggunaan Supabase
+Bila menghubungkan SIGAPP ke layanan PostgreSQL terkelola Supabase:
+1. **Session Pooler (Port 5432)**:
+   Gunakan connection string Session Pooler atau direct connection saat menjalankan migrasi database (`php artisan migrate`), karena DDL migration memerlukan state sesi persisten.
+2. **Transaction Pooler (Port 6543)**:
+   Bila aplikasi production menggunakan Transaction Mode PgBouncer (port 6543), set variabel lingkungan berikut di `.env`:
+   ```env
+   DB_EMULATE_PREPARES=true
+   ```
+   Pengaturan ini mengaktifkan `PDO::ATTR_EMULATE_PREPARES` pada koneksi `pgsql`, menghindari error `prepared statement does not exist` saat PgBouncer mengalokasikan koneksi bergantian.
+3. **Keamanan & Row Level Security (RLS)**:
+   Aktifkan fitur Row Level Security (RLS) pada tabel-tabel data di dashboard Supabase guna membatasi akses langsung dari luar API backend.
 
 ---
 

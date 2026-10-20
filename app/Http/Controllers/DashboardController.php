@@ -165,13 +165,15 @@ class DashboardController extends Controller
             }
         }
 
+        $yearMonth = \App\Support\DbExpr::yearMonth('kunjungan.tgl_registrasi');
+
         $data = $query->join('potensi_pending', 'kunjungan.potensi_pending_id', '=', 'potensi_pending.id')
-            ->selectRaw('substr(kunjungan.tgl_registrasi, 1, 7) as bulan, potensi_pending.nama as potensi_pending, count(*) as jumlah')
-            ->groupByRaw('substr(kunjungan.tgl_registrasi, 1, 7), potensi_pending.id, potensi_pending.nama')
-            ->orderByRaw('substr(kunjungan.tgl_registrasi, 1, 7) asc, potensi_pending.nama asc')
+            ->selectRaw("{$yearMonth} as bulan, potensi_pending.nama as potensi_pending, count(*) as jumlah")
+            ->groupByRaw("{$yearMonth}, potensi_pending.id, potensi_pending.nama")
+            ->orderByRaw("{$yearMonth} asc, potensi_pending.nama asc")
             ->get()
             ->map(fn ($r) => [
-                'bulan' => $r->bulan,
+                'bulan' => (string) $r->bulan,
                 'potensi_pending' => $r->potensi_pending,
                 'jumlah' => (int) $r->jumlah,
             ])

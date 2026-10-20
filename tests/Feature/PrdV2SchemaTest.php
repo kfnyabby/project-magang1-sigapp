@@ -70,7 +70,7 @@ class PrdV2SchemaTest extends TestCase
         $sub = $fragmentasi->subKategori()->first();
 
         $kunjungan = Kunjungan::create([
-            'id_kunjungan_simrs' => 'KUNJ-SUB-01',
+            'id_kunjungan_simrs' => 9101,
             'tgl_registrasi' => now(),
             'no_rm' => 'RM-001',
             'nama_pasien' => 'Pasien Uji',
@@ -93,7 +93,7 @@ class PrdV2SchemaTest extends TestCase
 
         // 1. Tanpa override (sep_jenis = tidak_valid)
         $k1 = Kunjungan::create([
-            'id_kunjungan_simrs' => 'TEST-001',
+            'id_kunjungan_simrs' => 9201,
             'tgl_registrasi' => now(),
             'no_rm' => 'RM001',
             'nama_pasien' => 'Pasien 1',
@@ -106,7 +106,7 @@ class PrdV2SchemaTest extends TestCase
 
         // 2. Override valid_manual
         $k2 = Kunjungan::create([
-            'id_kunjungan_simrs' => 'TEST-002',
+            'id_kunjungan_simrs' => 9202,
             'tgl_registrasi' => now(),
             'no_rm' => 'RM002',
             'nama_pasien' => 'Pasien 2',
@@ -124,7 +124,7 @@ class PrdV2SchemaTest extends TestCase
 
         // 3. Override rawat_inap_dikecualikan
         $k3 = Kunjungan::create([
-            'id_kunjungan_simrs' => 'TEST-003',
+            'id_kunjungan_simrs' => 9203,
             'tgl_registrasi' => now(),
             'no_rm' => 'RM003',
             'nama_pasien' => 'Pasien 3',
@@ -141,15 +141,15 @@ class PrdV2SchemaTest extends TestCase
 
         // Query scope testing
         $validList = Kunjungan::whereSepEfektif('valid')->pluck('id_kunjungan_simrs')->toArray();
-        $this->assertContains('TEST-002', $validList);
-        $this->assertNotContains('TEST-001', $validList);
-        $this->assertNotContains('TEST-003', $validList);
+        $this->assertContains(9202, $validList);
+        $this->assertNotContains(9201, $validList);
+        $this->assertNotContains(9203, $validList);
 
         $rawatInapList = Kunjungan::whereSepEfektif('rawat_inap')->pluck('id_kunjungan_simrs')->toArray();
-        $this->assertContains('TEST-003', $rawatInapList);
+        $this->assertContains(9203, $rawatInapList);
 
         $tidakValidList = Kunjungan::whereSepEfektif('tidak_valid')->pluck('id_kunjungan_simrs')->toArray();
-        $this->assertContains('TEST-001', $tidakValidList);
+        $this->assertContains(9201, $tidakValidList);
     }
 
     public function test_kelompok_tagihan_alasan_pemilihan_utama(): void
