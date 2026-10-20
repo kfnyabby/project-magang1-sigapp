@@ -48,11 +48,12 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
     // Kunjungan Kasus
     Route::prefix('kunjungan')->group(function () {
         Route::get('/', [KunjunganController::class, 'index']);
-        Route::get('{id}', [KunjunganController::class, 'show']);
-        Route::patch('{id}', [KunjunganController::class, 'update']);
-        Route::get('{id}/riwayat-pasien', [KunjunganController::class, 'riwayatPasien']);
-        Route::post('{id}/sep-override', [KunjunganController::class, 'setSepOverride']);
-        Route::delete('{id}/sep-override', [KunjunganController::class, 'removeSepOverride']);
+        Route::get('{id}', [KunjunganController::class, 'show'])->whereNumber('id');
+        Route::patch('{id}', [KunjunganController::class, 'update'])->whereNumber('id');
+        Route::get('{id}/riwayat-pasien', [KunjunganController::class, 'riwayatPasien'])->whereNumber('id');
+        Route::post('{id}/sep-override', [KunjunganController::class, 'setSepOverride'])->whereNumber('id');
+        Route::delete('{id}/sep-override', [KunjunganController::class, 'removeSepOverride'])->whereNumber('id');
+        Route::delete('{id}', [KunjunganController::class, 'destroy'])->whereNumber('id');
     });
 
     // Kelompok Tagihan
@@ -91,5 +92,11 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
 
         // Audit Log
         Route::get('audit-log', [AuditLogController::class, 'index']);
+
+        // Kunjungan Admin Actions (Bulk Delete & Delete All)
+        Route::prefix('kunjungan')->group(function () {
+            Route::post('bulk-delete', [KunjunganController::class, 'bulkDestroy']);
+            Route::delete('semua', [KunjunganController::class, 'destroyAll']);
+        });
     });
 });

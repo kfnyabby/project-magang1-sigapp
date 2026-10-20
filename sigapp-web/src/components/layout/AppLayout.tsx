@@ -44,9 +44,9 @@ export const AppLayout: React.FC = () => {
 
   return (
     <div className="flex min-h-screen bg-surface">
-      {/* Sidebar persis seperti mockup */}
+      {/* Sidebar — fixed, tidak ikut scroll */}
       <aside
-        className="w-56 bg-sidebar text-[#D5DDDB] flex flex-col flex-shrink-0 select-none border-r border-[#13393A]"
+        className="fixed top-0 left-0 w-56 h-screen bg-sidebar text-[#D5DDDB] flex flex-col flex-shrink-0 select-none border-r border-[#13393A] overflow-y-auto z-30"
         aria-label="Navigasi Utama"
       >
         {/* Header Logo */}
@@ -139,8 +139,8 @@ export const AppLayout: React.FC = () => {
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <main className="flex-1 overflow-y-auto min-h-screen bg-surface flex flex-col">
+      {/* Main Content Area — scroll independen */}
+      <main className="ml-56 flex-1 min-h-screen overflow-y-auto bg-surface flex flex-col">
         <NetworkStatusBanner />
         <div className="flex-1">
           <ErrorBoundary>

@@ -19,7 +19,10 @@ import { EditKasusDrawer } from './EditKasusDrawer';
 import { SepOverrideDialog } from './SepOverrideDialog';
 import { GabungTagihanDialog } from './GabungTagihanDialog';
 import { DetailKelompokDialog } from './DetailKelompokDialog';
-import { AlertCircle, Download, FileUp, RefreshCw, MessageCircle } from 'lucide-react';
+import { HapusKasusDialog } from './HapusKasusDialog';
+import { HapusTerpilihDialog } from './HapusTerpilihDialog';
+import { HapusSemuaDialog } from './HapusSemuaDialog';
+import { AlertCircle, Download, FileUp, RefreshCw, MessageCircle, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ValidationError } from '@/api/client';
 import { useAuth } from '@/context/AuthContext';
@@ -30,6 +33,7 @@ export const TabelKasusPage: React.FC = () => {
   const toast = useToast();
   const queryClient = useQueryClient();
   const { user: currentUser } = useAuth();
+  const isAdmin = currentUser?.role === 'admin_pic';
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [selectedKunjunganId, setSelectedKunjunganId] = useState<number | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
@@ -39,6 +43,10 @@ export const TabelKasusPage: React.FC = () => {
   const [isMergeModalOpen, setIsMergeModalOpen] = useState<boolean>(false);
   const [detailKelompokId, setDetailKelompokId] = useState<number | null>(null);
   const [isDetailKelompokOpen, setIsDetailKelompokOpen] = useState<boolean>(false);
+  const [deletingKunjungan, setDeletingKunjungan] = useState<Kunjungan | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [isBulkDeleteDialogOpen, setIsBulkDeleteDialogOpen] = useState<boolean>(false);
+  const [isDeleteAllDialogOpen, setIsDeleteAllDialogOpen] = useState<boolean>(false);
 
   const {
     filters,
@@ -102,6 +110,71 @@ export const TabelKasusPage: React.FC = () => {
 
   // TanStack Table Column Definitions
   const columns: ColumnDef<Kunjungan>[] = [
+    ...(isAdmin
+      ? [
+          {
+            id: 'select',
+            header: () => {
+              const isAllSelected =
+                kunjunganList.length > 0 &&
+                kunjunganList.every((k) => selectedIds.includes(k.id));
+              const isSomeSelected = kunjunganList.some((k) =>
+                selectedIds.includes(k.id)
+              );
+              return (
+                <div className="flex items-center justify-center">
+                  <input
+                    type="checkbox"
+                    checked={isAllSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = !isAllSelected && isSomeSelected;
+                    }}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        const allPageIds = kunjunganList.map((k) => k.id);
+                        setSelectedIds((prev) =>
+                          Array.from(new Set([...prev, ...allPageIds]))
+                        );
+                      } else {
+                        const pageIdSet = new Set(kunjunganList.map((k) => k.id));
+                        setSelectedIds((prev) =>
+                          prev.filter((id) => !pageIdSet.has(id))
+                        );
+                      }
+                    }}
+                    aria-label="Pilih semua baris pada halaman ini"
+                    className="rounded border-border text-teal focus:ring-teal cursor-pointer"
+                  />
+                </div>
+              );
+            },
+            cell: ({ row }: { row: { original: Kunjungan } }) => {
+              const isChecked = selectedIds.includes(row.original.id);
+              return (
+                <div
+                  className="flex items-center justify-center"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    onChange={(e) => {
+                      const id = row.original.id;
+                      if (e.target.checked) {
+                        setSelectedIds((prev) => [...prev, id]);
+                      } else {
+                        setSelectedIds((prev) => prev.filter((item) => item !== id));
+                      }
+                    }}
+                    aria-label={`Pilih kunjungan ${row.original.nama_pasien}`}
+                    className="rounded border-border text-teal focus:ring-teal cursor-pointer"
+                  />
+                </div>
+              );
+            },
+          },
+        ]
+      : []),
     {
       accessorKey: 'tgl_registrasi',
       header: 'TANGGAL',
@@ -322,16 +395,29 @@ export const TabelKasusPage: React.FC = () => {
       cell: ({ row }) => {
         const isDigabung = row.original.peran_gabung === 'digabung';
         return (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleOpenDrawer(row.original);
-            }}
-            className="text-teal hover:text-teal-hover font-medium text-xs hover:underline focus:outline-none"
-          >
-            {isDigabung ? 'Lihat' : 'Edit'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleOpenDrawer(row.original);
+              }}
+              className="text-teal hover:text-teal-hover font-medium text-xs hover:underline focus:outline-none"
+            >
+              {isDigabung ? 'Lihat' : 'Edit'}
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setDeletingKunjungan(row.original);
+              }}
+              className="text-bad hover:text-bad/80 font-medium text-xs hover:underline focus:outline-none"
+              title="Hapus data kunjungan"
+            >
+              Hapus
+            </button>
+          </div>
         );
       },
     },
@@ -363,6 +449,17 @@ export const TabelKasusPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setIsDeleteAllDialogOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#F2B0A8] text-bad hover:bg-[#FBE0DC]/40 text-xs font-medium rounded-control shadow-sm transition-colors"
+              title="Hapus seluruh data kunjungan sistem"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Hapus Semua Data
+            </button>
+          )}
           <button
             type="button"
             onClick={() => navigate('/imports')}
@@ -391,6 +488,37 @@ export const TabelKasusPage: React.FC = () => {
         updateFilters={updateFilters}
         resetAllFilters={resetAllFilters}
       />
+
+      {/* Admin Bulk Selection Bar */}
+      {isAdmin && selectedIds.length > 0 && (
+        <div className="bg-[#F0FAF7] border border-teal/40 rounded-control p-2.5 px-3.5 flex items-center justify-between shadow-sm animate-fade-in">
+          <div className="flex items-center gap-2 text-ink text-xs font-medium">
+            <span className="inline-flex items-center justify-center bg-teal text-white text-[11px] font-bold rounded-full w-5 h-5">
+              {selectedIds.length}
+            </span>
+            <span className="font-semibold text-teal-dark">
+              {selectedIds.length} kunjungan dipilih
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="px-2.5 py-1.5 text-xs text-ink-secondary hover:text-ink hover:underline"
+            >
+              Batal Pilih
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsBulkDeleteDialogOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#9B1C12] hover:bg-[#85180f] text-white text-xs font-medium rounded-control shadow-sm transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Hapus {selectedIds.length} Terpilih
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Table Container */}
       <div className="bg-white rounded-card border border-border shadow-sm overflow-hidden">
@@ -583,6 +711,35 @@ export const TabelKasusPage: React.FC = () => {
         }}
         onUpdated={() => {
           queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
+        }}
+      />
+
+      {/* Hapus Kasus Dialog */}
+      <HapusKasusDialog
+        isOpen={Boolean(deletingKunjungan)}
+        onClose={() => setDeletingKunjungan(null)}
+        kunjungan={deletingKunjungan}
+        onSuccess={() => {
+          setDeletingKunjungan(null);
+        }}
+      />
+
+      {/* Hapus Terpilih Dialog (Khusus Admin) */}
+      <HapusTerpilihDialog
+        isOpen={isBulkDeleteDialogOpen}
+        onClose={() => setIsBulkDeleteDialogOpen(false)}
+        selectedKunjungan={kunjunganList.filter((k) => selectedIds.includes(k.id))}
+        onSuccess={() => {
+          setSelectedIds([]);
+        }}
+      />
+
+      {/* Hapus Semua Dialog (Khusus Admin) */}
+      <HapusSemuaDialog
+        isOpen={isDeleteAllDialogOpen}
+        onClose={() => setIsDeleteAllDialogOpen(false)}
+        onSuccess={() => {
+          setSelectedIds([]);
         }}
       />
     </div>

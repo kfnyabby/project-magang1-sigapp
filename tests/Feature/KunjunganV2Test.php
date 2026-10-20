@@ -412,4 +412,284 @@ class KunjunganV2Test extends TestCase
         // Maksimal sekitar 9-10 query untuk 15 record (BUKAN 15+ query).
         $this->assertLessThanOrEqual(10, $queryCount, "Query count {$queryCount} mengindikasikan kemungkinan masalah N+1.");
     }
+
+    public function test_pic_can_delete_standalone_kunjungan_and_audit_log_written(): void
+    {
+        $k = Kunjungan::create([
+            'id_kunjungan_simrs' => 8888,
+            'tgl_registrasi' => now(),
+            'no_rm' => '000000088',
+            'nama_pasien' => 'Pasien Hapus Test',
+            'jenis_layanan_id' => $this->jenisLayanan->id,
+            'no_sep' => '0205R0121026V000888',
+            'sep_jenis' => 'valid',
+            'sep_valid' => true,
+            'version' => 1,
+        ]);
+
+        $response = $this->actingAs($this->picUser)->deleteJson("/api/kunjungan/{$k->id}");
+        $response->assertStatus(200)
+            ->assertJson([
+                'message' => 'Data kunjungan berhasil dihapus.',
+            ]);
+
+        $this->assertDatabaseMissing('kunjungan', [
+            'id' => $k->id,
+        ]);
+
+        $this->assertDatabaseHas('audit_logs', [
+            'entitas' => 'kunjungan',
+            'entitas_id' => $k->id,
+            'aksi' => 'hapus',
+            'user_id' => $this->picUser->id,
+        ]);
+
+        $log = AuditLog::where('entitas', 'kunjungan')
+            ->where('entitas_id', $k->id)
+            ->where('aksi', 'hapus')
+            ->first();
+
+        $this->assertNotNull($log);
+        $this->assertEquals('Pasien Hapus Test', $log->nilai_lama['nama_pasien']);
+        $this->assertNull($log->nilai_baru);
+    }
+
+    public function test_delete_kunjungan_tergabung_kelompok_returns_422(): void
+    {
+        $potensi = PotensiPending::where('ada_gabung', true)->first();
+        $k1 = Kunjungan::create([
+            'id_kunjungan_simrs' => 8881,
+            'tgl_registrasi' => now()->subDay(),
+            'no_rm' => '000000089',
+            'nama_pasien' => 'Pasien Kelompok A',
+            'jenis_layanan_id' => $this->jenisLayanan->id,
+            'no_sep' => '0205R0121026V000881',
+            'sep_jenis' => 'valid',
+            'sep_valid' => true,
+            'version' => 1,
+        ]);
+
+        $k2 = Kunjungan::create([
+            'id_kunjungan_simrs' => 8882,
+            'tgl_registrasi' => now(),
+            'no_rm' => '000000089',
+            'nama_pasien' => 'Pasien Kelompok A',
+            'jenis_layanan_id' => $this->jenisLayanan->id,
+            'no_sep' => '0205R0121026V000882',
+            'sep_jenis' => 'valid',
+            'sep_valid' => true,
+            'version' => 1,
+        ]);
+
+        $kelompok = \App\Models\KelompokTagihan::create([
+            'potensi_pending_id' => $potensi->id,
+            'kunjungan_utama_id' => $k1->id,
+            'dibuat_oleh_id' => $this->adminUser->id,
+        ]);
+
+        $k1->update(['kelompok_id' => $kelompok->id, 'peran_gabung' => 'utama']);
+        $k2->update(['kelompok_id' => $kelompok->id, 'peran_gabung' => 'digabung']);
+
+        // Coba hapus k1 (utama) -> 422
+        $res1 = $this->actingAs($this->picUser)->deleteJson("/api/kunjungan/{$k1->id}");
+        $res1->assertStatus(422)
+            ->assertJsonFragment(['message' => 'Kunjungan sedang tergabung dalam kelompok tagihan. Urai atau lepaskan kunjungan dari kelompok tagihan terlebih dahulu.']);
+
+        // Coba hapus k2 (anggota) -> 422
+        $res2 = $this->actingAs($this->picUser)->deleteJson("/api/kunjungan/{$k2->id}");
+        $res2->assertStatus(422)
+            ->assertJsonFragment(['message' => 'Kunjungan sedang tergabung dalam kelompok tagihan. Urai atau lepaskan kunjungan dari kelompok tagihan terlebih dahulu.']);
+
+        // Pastikan keduanya tetap ada di database
+        $this->assertDatabaseHas('kunjungan', ['id' => $k1->id]);
+        $this->assertDatabaseHas('kunjungan', ['id' => $k2->id]);
+    }
+
+    public function test_delete_nonexistent_kunjungan_returns_404(): void
+    {
+        $response = $this->actingAs($this->picUser)->deleteJson('/api/kunjungan/9999999');
+        $response->assertStatus(404)
+            ->assertJson(['message' => 'Kunjungan tidak ditemukan.']);
+    }
+
+    public function test_unauthenticated_cannot_delete_kunjungan(): void
+    {
+        $response = $this->deleteJson('/api/kunjungan/1');
+        $response->assertStatus(401);
+    }
+
+    public function test_admin_can_bulk_delete_kunjungan_and_audit_logged(): void
+    {
+        $k1 = Kunjungan::create([
+            'id_kunjungan_simrs' => 8883,
+            'tgl_registrasi' => now(),
+            'no_rm' => '000000091',
+            'nama_pasien' => 'Pasien Bulk 1',
+            'jenis_layanan_id' => $this->jenisLayanan->id,
+            'no_sep' => '0205R0121026V000883',
+            'sep_jenis' => 'valid',
+            'sep_valid' => true,
+            'version' => 1,
+        ]);
+
+        $k2 = Kunjungan::create([
+            'id_kunjungan_simrs' => 8884,
+            'tgl_registrasi' => now(),
+            'no_rm' => '000000092',
+            'nama_pasien' => 'Pasien Bulk 2',
+            'jenis_layanan_id' => $this->jenisLayanan->id,
+            'no_sep' => '0205R0121026V000884',
+            'sep_jenis' => 'valid',
+            'sep_valid' => true,
+            'version' => 1,
+        ]);
+
+        $res = $this->actingAs($this->adminUser)->postJson('/api/kunjungan/bulk-delete', [
+            'ids' => [$k1->id, $k2->id],
+        ]);
+
+        $res->assertStatus(200)
+            ->assertJson([
+                'message' => 'Berhasil menghapus 2 data kunjungan.',
+                'deleted_count' => 2,
+            ]);
+
+        $this->assertDatabaseMissing('kunjungan', ['id' => $k1->id]);
+        $this->assertDatabaseMissing('kunjungan', ['id' => $k2->id]);
+
+        $this->assertDatabaseHas('audit_logs', [
+            'entitas' => 'kunjungan',
+            'entitas_id' => $k1->id,
+            'aksi' => 'hapus',
+            'user_id' => $this->adminUser->id,
+        ]);
+
+        $this->assertDatabaseHas('audit_logs', [
+            'entitas' => 'kunjungan',
+            'entitas_id' => $k2->id,
+            'aksi' => 'hapus',
+            'user_id' => $this->adminUser->id,
+        ]);
+    }
+
+    public function test_regular_pic_cannot_bulk_delete(): void
+    {
+        $k = Kunjungan::create([
+            'id_kunjungan_simrs' => 8885,
+            'tgl_registrasi' => now(),
+            'no_rm' => '000000093',
+            'nama_pasien' => 'Pasien Regular Block',
+            'jenis_layanan_id' => $this->jenisLayanan->id,
+            'no_sep' => '0205R0121026V000885',
+            'sep_jenis' => 'valid',
+            'sep_valid' => true,
+            'version' => 1,
+        ]);
+
+        $res = $this->actingAs($this->picUser)->postJson('/api/kunjungan/bulk-delete', [
+            'ids' => [$k->id],
+        ]);
+
+        $res->assertStatus(403);
+        $this->assertDatabaseHas('kunjungan', ['id' => $k->id]);
+    }
+
+    public function test_bulk_delete_rejects_if_contains_group_visit(): void
+    {
+        $potensi = PotensiPending::where('ada_gabung', true)->first();
+        $k1 = Kunjungan::create([
+            'id_kunjungan_simrs' => 8886,
+            'tgl_registrasi' => now(),
+            'no_rm' => '000000094',
+            'nama_pasien' => 'Pasien Group Block 1',
+            'jenis_layanan_id' => $this->jenisLayanan->id,
+            'no_sep' => '0205R0121026V000886',
+            'sep_jenis' => 'valid',
+            'sep_valid' => true,
+            'version' => 1,
+        ]);
+
+        $k2 = Kunjungan::create([
+            'id_kunjungan_simrs' => 8887,
+            'tgl_registrasi' => now(),
+            'no_rm' => '000000094',
+            'nama_pasien' => 'Pasien Group Block 2',
+            'jenis_layanan_id' => $this->jenisLayanan->id,
+            'no_sep' => '0205R0121026V000887',
+            'sep_jenis' => 'valid',
+            'sep_valid' => true,
+            'version' => 1,
+        ]);
+
+        $kelompok = \App\Models\KelompokTagihan::create([
+            'potensi_pending_id' => $potensi->id,
+            'kunjungan_utama_id' => $k1->id,
+            'dibuat_oleh_id' => $this->adminUser->id,
+        ]);
+        $k1->update(['kelompok_id' => $kelompok->id, 'peran_gabung' => 'utama']);
+        $k2->update(['kelompok_id' => $kelompok->id, 'peran_gabung' => 'digabung']);
+
+        $res = $this->actingAs($this->adminUser)->postJson('/api/kunjungan/bulk-delete', [
+            'ids' => [$k1->id, $k2->id],
+        ]);
+
+        $res->assertStatus(422)
+            ->assertJsonFragment([
+                'message' => 'Beberapa data kunjungan yang dipilih sedang tergabung dalam kelompok tagihan. Urai atau lepaskan kunjungan dari kelompok tagihan terlebih dahulu.',
+            ]);
+
+        $this->assertDatabaseHas('kunjungan', ['id' => $k1->id]);
+        $this->assertDatabaseHas('kunjungan', ['id' => $k2->id]);
+    }
+
+    public function test_admin_can_delete_all_kunjungan_with_confirmation_phrase(): void
+    {
+        Kunjungan::create([
+            'id_kunjungan_simrs' => 8891,
+            'tgl_registrasi' => now(),
+            'no_rm' => '000000095',
+            'nama_pasien' => 'Pasien Wipe 1',
+            'jenis_layanan_id' => $this->jenisLayanan->id,
+            'no_sep' => '0205R0121026V000891',
+            'sep_jenis' => 'valid',
+            'sep_valid' => true,
+            'version' => 1,
+        ]);
+
+        $res = $this->actingAs($this->adminUser)->deleteJson('/api/kunjungan/semua', [
+            'konfirmasi' => 'HAPUS SEMUA DATA',
+        ]);
+
+        $res->assertStatus(200);
+        $this->assertEquals(0, Kunjungan::count());
+        $this->assertDatabaseHas('audit_logs', [
+            'entitas' => 'kunjungan',
+            'entitas_id' => 0,
+            'aksi' => 'hapus_semua',
+            'user_id' => $this->adminUser->id,
+        ]);
+    }
+
+    public function test_delete_all_rejects_invalid_confirmation_phrase(): void
+    {
+        $res = $this->actingAs($this->adminUser)->deleteJson('/api/kunjungan/semua', [
+            'konfirmasi' => 'salah konfirmasi',
+        ]);
+
+        $res->assertStatus(422)
+            ->assertJsonFragment([
+                'message' => 'Konfirmasi teks tidak sesuai. Ketik "HAPUS SEMUA DATA" untuk melanjutkan.',
+            ]);
+    }
+
+    public function test_regular_pic_cannot_delete_all(): void
+    {
+        $res = $this->actingAs($this->picUser)->deleteJson('/api/kunjungan/semua', [
+            'konfirmasi' => 'HAPUS SEMUA DATA',
+        ]);
+
+        $res->assertStatus(403);
+    }
 }
+
+

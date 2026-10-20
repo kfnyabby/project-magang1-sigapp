@@ -6,6 +6,7 @@
   * {
     @apply border-border;
   }
+
   body {
     @apply font-sans text-ink bg-surface antialiased;
     font-size: 13px;

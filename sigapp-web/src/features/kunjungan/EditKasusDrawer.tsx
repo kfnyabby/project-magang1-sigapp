@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { X, Loader2, AlertCircle, RefreshCw, Layers, MessageCircle } from 'lucide-react';
+import { X, Loader2, AlertCircle, RefreshCw, Layers, MessageCircle, Trash2 } from 'lucide-react';
 import { Kunjungan, MasterItem, UserOption } from '@/api/types';
 import { kunjunganApi, masterApi } from '@/api/endpoints';
 import { queryKeys } from '@/lib/query-keys';
@@ -12,6 +12,7 @@ import { formatTanggalWaktu, formatRupiah, parseRupiah } from '@/lib/format';
 import { useToast } from '@/components/ui/Toast';
 import { ApiError, ValidationError } from '@/api/client';
 import { SepOverrideDialog } from './SepOverrideDialog';
+import { HapusKasusDialog } from './HapusKasusDialog';
 import { useDialogAccessibility } from '@/lib/useDialogAccessibility';
 import { useAuth } from '@/context/AuthContext';
 import { buildWhatsAppUrl, buildPicMessage } from '@/lib/whatsapp';
@@ -53,6 +54,7 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCancellingOverride, setIsCancellingOverride] = useState(false);
   const [isOverrideModalOpen, setIsOverrideModalOpen] = useState(false);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [currentVersion, setCurrentVersion] = useState<number>(1);
   const [tarifDisplay, setTarifDisplay] = useState<string>('');
 
@@ -880,14 +882,29 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
 
         {/* Footer Actions */}
         <div className="p-5 border-t border-border bg-white flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isSubmitting}
-            className="px-4 py-2 bg-white border border-border hover:bg-surface text-ink font-medium rounded-control transition-colors text-xs"
-          >
-            Batal
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSubmitting}
+              className="px-4 py-2 bg-white border border-border hover:bg-surface text-ink font-medium rounded-control transition-colors text-xs"
+            >
+              Batal
+            </button>
+
+            {kunjungan && (
+              <button
+                type="button"
+                onClick={() => setIsDeleteDialogOpen(true)}
+                disabled={isSubmitting || isLoadingKunjungan}
+                className="px-3 py-2 text-bad hover:bg-[#FBE0DC]/40 border border-transparent hover:border-[#F2B0A8] font-medium rounded-control transition-colors text-xs inline-flex items-center gap-1.5 focus:outline-none"
+                title="Hapus data kunjungan ini"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Hapus kasus
+              </button>
+            )}
+          </div>
 
           <div className="flex items-center gap-2">
             {hasConflict && (
@@ -934,6 +951,19 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
             }
             queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
             refetchKunjungan();
+          }}
+        />
+      )}
+
+      {/* Modal Hapus Kasus */}
+      {isDeleteDialogOpen && (
+        <HapusKasusDialog
+          isOpen={isDeleteDialogOpen}
+          onClose={() => setIsDeleteDialogOpen(false)}
+          kunjungan={kunjungan ?? null}
+          onSuccess={() => {
+            setIsDeleteDialogOpen(false);
+            onClose();
           }}
         />
       )}

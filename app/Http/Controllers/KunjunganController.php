@@ -493,4 +493,200 @@ class KunjunganController extends Controller
             'data' => $formatted,
         ]);
     }
+
+    /**
+     * Delete a single Kunjungan.
+     */
+    public function destroy(Request $request, int $id): JsonResponse
+    {
+        $kunjungan = Kunjungan::find($id);
+
+        if (! $kunjungan) {
+            return response()->json([
+                'message' => 'Kunjungan tidak ditemukan.',
+            ], 404);
+        }
+
+        // Kunjungan yang sedang tergabung dalam kelompok tagihan tidak boleh dihapus langsung
+        $isUtama = \App\Models\KelompokTagihan::where('kunjungan_utama_id', $kunjungan->id)->exists();
+        if ($kunjungan->kelompok_id || $isUtama) {
+            return response()->json([
+                'message' => 'Kunjungan sedang tergabung dalam kelompok tagihan. Urai atau lepaskan kunjungan dari kelompok tagihan terlebih dahulu.',
+            ], 422);
+        }
+
+        $currentUser = $request->user();
+
+        DB::transaction(function () use ($kunjungan, $currentUser) {
+            $oldValues = [
+                'id_kunjungan_simrs' => $kunjungan->id_kunjungan_simrs,
+                'no_rm' => $kunjungan->no_rm,
+                'nama_pasien' => $kunjungan->nama_pasien,
+                'tgl_registrasi' => $kunjungan->tgl_registrasi?->format('Y-m-d H:i:s'),
+                'no_sep' => $kunjungan->no_sep,
+                'sep_jenis' => $kunjungan->sep_jenis,
+                'jenis_layanan_id' => $kunjungan->jenis_layanan_id,
+                'potensi_pending_id' => $kunjungan->potensi_pending_id,
+                'sub_kategori_id' => $kunjungan->sub_kategori_id,
+                'status_kendala_id' => $kunjungan->status_kendala_id,
+                'status_klaim_id' => $kunjungan->status_klaim_id,
+                'kendala' => $kunjungan->kendala,
+                'tindak_lanjut' => $kunjungan->tindak_lanjut,
+                'pic_id' => $kunjungan->pic_id,
+                'tarif' => $kunjungan->tarif,
+                'version' => $kunjungan->version,
+            ];
+
+            AuditLog::create([
+                'user_id' => $currentUser->id,
+                'entitas' => 'kunjungan',
+                'entitas_id' => $kunjungan->id,
+                'aksi' => 'hapus',
+                'nilai_lama' => $oldValues,
+                'nilai_baru' => null,
+            ]);
+
+            $kunjungan->delete();
+        });
+
+        return response()->json([
+            'message' => 'Data kunjungan berhasil dihapus.',
+        ]);
+    }
+
+    /**
+     * Bulk delete selected Kunjungan (Admin PIC only).
+     */
+    public function bulkDestroy(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => ['integer', 'distinct', 'exists:kunjungan,id'],
+        ], [
+            'ids.required' => 'Pilih minimal satu data kunjungan yang akan dihapus.',
+            'ids.array' => 'Format data yang dipilih tidak valid.',
+            'ids.min' => 'Pilih minimal satu data kunjungan yang akan dihapus.',
+            'ids.*.integer' => 'ID kunjungan harus berupa angka.',
+            'ids.*.exists' => 'Salah satu data kunjungan yang dipilih tidak ditemukan.',
+        ]);
+
+        $ids = $validated['ids'];
+
+        // Cek apakah ada kunjungan yang sedang tergabung dalam kelompok tagihan
+        $kunjunganInGroup = Kunjungan::whereIn('id', $ids)
+            ->whereNotNull('kelompok_id')
+            ->pluck('id')
+            ->toArray();
+
+        $utamaInGroup = \App\Models\KelompokTagihan::whereIn('kunjungan_utama_id', $ids)
+            ->pluck('kunjungan_utama_id')
+            ->toArray();
+
+        $blockedIds = array_unique(array_merge($kunjunganInGroup, $utamaInGroup));
+
+        if (! empty($blockedIds)) {
+            return response()->json([
+                'message' => 'Beberapa data kunjungan yang dipilih sedang tergabung dalam kelompok tagihan. Urai atau lepaskan kunjungan dari kelompok tagihan terlebih dahulu.',
+                'blocked_ids' => array_values($blockedIds),
+            ], 422);
+        }
+
+        $currentUser = $request->user();
+
+        $deletedCount = DB::transaction(function () use ($ids, $currentUser) {
+            $visits = Kunjungan::whereIn('id', $ids)->get();
+
+            foreach ($visits as $kunjungan) {
+                AuditLog::create([
+                    'user_id' => $currentUser->id,
+                    'entitas' => 'kunjungan',
+                    'entitas_id' => $kunjungan->id,
+                    'aksi' => 'hapus',
+                    'nilai_lama' => [
+                        'id_kunjungan_simrs' => $kunjungan->id_kunjungan_simrs,
+                        'no_rm' => $kunjungan->no_rm,
+                        'nama_pasien' => $kunjungan->nama_pasien,
+                        'tgl_registrasi' => $kunjungan->tgl_registrasi?->format('Y-m-d H:i:s'),
+                        'no_sep' => $kunjungan->no_sep,
+                        'sep_jenis' => $kunjungan->sep_jenis,
+                        'jenis_layanan_id' => $kunjungan->jenis_layanan_id,
+                        'potensi_pending_id' => $kunjungan->potensi_pending_id,
+                        'sub_kategori_id' => $kunjungan->sub_kategori_id,
+                        'status_kendala_id' => $kunjungan->status_kendala_id,
+                        'status_klaim_id' => $kunjungan->status_klaim_id,
+                        'kendala' => $kunjungan->kendala,
+                        'tindak_lanjut' => $kunjungan->tindak_lanjut,
+                        'pic_id' => $kunjungan->pic_id,
+                        'tarif' => $kunjungan->tarif,
+                        'version' => $kunjungan->version,
+                    ],
+                    'nilai_baru' => null,
+                ]);
+            }
+
+            return Kunjungan::whereIn('id', $ids)->delete();
+        });
+
+        return response()->json([
+            'message' => "Berhasil menghapus {$deletedCount} data kunjungan.",
+            'deleted_count' => $deletedCount,
+        ]);
+    }
+
+    /**
+     * Delete all Kunjungan records (Admin PIC only).
+     */
+    public function destroyAll(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'konfirmasi' => ['required', 'string'],
+        ], [
+            'konfirmasi.required' => 'Konfirmasi teks wajib diisi.',
+        ]);
+
+        if (trim($validated['konfirmasi']) !== 'HAPUS SEMUA DATA') {
+            return response()->json([
+                'message' => 'Konfirmasi teks tidak sesuai. Ketik "HAPUS SEMUA DATA" untuk melanjutkan.',
+                'errors' => [
+                    'konfirmasi' => ['Ketik "HAPUS SEMUA DATA" untuk melanjutkan.'],
+                ],
+            ], 422);
+        }
+
+        $currentUser = $request->user();
+
+        $deletedCount = DB::transaction(function () use ($currentUser) {
+            $totalKunjungan = Kunjungan::count();
+            $totalKelompok = \App\Models\KelompokTagihan::count();
+
+            // Lepaskan relasi kunjungan_utama_id pada kelompok tagihan
+            DB::table('kelompok_tagihan')->update(['kunjungan_utama_id' => null]);
+
+            // Hapus seluruh kelompok tagihan
+            \App\Models\KelompokTagihan::query()->delete();
+
+            // Hapus seluruh kunjungan
+            Kunjungan::query()->delete();
+
+            AuditLog::create([
+                'user_id' => $currentUser->id,
+                'entitas' => 'kunjungan',
+                'entitas_id' => 0,
+                'aksi' => 'hapus_semua',
+                'nilai_lama' => [
+                    'total_kunjungan_dihapus' => $totalKunjungan,
+                    'total_kelompok_dihapus' => $totalKelompok,
+                ],
+                'nilai_baru' => null,
+            ]);
+
+            return $totalKunjungan;
+        });
+
+        return response()->json([
+            'message' => "Seluruh data kunjungan ({$deletedCount} data) berhasil dihapus.",
+            'deleted_count' => $deletedCount,
+        ]);
+    }
 }
+

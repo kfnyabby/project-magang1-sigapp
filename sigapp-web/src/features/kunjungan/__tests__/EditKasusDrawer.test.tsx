@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -417,4 +417,36 @@ describe('EditKasusDrawer & SEP Override', () => {
       expect(cancelOverrideCalled).toBe(true);
     });
   });
+
+  it('tombol Hapus kasus di footer drawer membuka dialog konfirmasi dan menghapus kunjungan', async () => {
+    let deleteCalled = false;
+    server.use(
+      http.delete('*/kunjungan/101', () => {
+        deleteCalled = true;
+        return HttpResponse.json({ message: 'Data kunjungan berhasil dihapus.' });
+      })
+    );
+
+    renderEditDrawer(101);
+
+    await screen.findByDisplayValue('Kunjungan poli lain 3 hari sebelumnya.');
+
+    const hapusKasusBtn = screen.getByRole('button', { name: /Hapus kasus/i });
+    await userEvent.click(hapusKasusBtn);
+
+    // Dialog konfirmasi terbuka
+    const dialog = screen.getByRole('dialog', { name: /Hapus Data Kunjungan/i });
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByText('Pasien Contoh A')).toBeInTheDocument();
+
+    const confirmBtn = within(dialog).getByRole('button', { name: /Ya, Hapus Kunjungan/i });
+    await userEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(deleteCalled).toBe(true);
+    });
+
+    expect(await screen.findByText(/berhasil dihapus/i)).toBeInTheDocument();
+  });
 });
+

@@ -76,6 +76,15 @@ export const kunjunganApi = {
     const qs = buildQueryString(params as Record<string, unknown>);
     return apiClient.download(`/export/kunjungan${qs}`);
   },
+  delete: (id: number) => {
+    return apiClient.delete<{ message: string }>(`/kunjungan/${id}`);
+  },
+  bulkDelete: (ids: number[]) => {
+    return apiClient.post<{ message: string; deleted_count: number }>('/kunjungan/bulk-delete', { ids });
+  },
+  deleteAll: (konfirmasi: string) => {
+    return apiClient.delete<{ message: string; deleted_count: number }>('/kunjungan/semua', { konfirmasi });
+  },
 };
 
 export const kelompokTagihanApi = {
