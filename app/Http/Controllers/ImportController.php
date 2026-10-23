@@ -144,6 +144,7 @@ class ImportController extends Controller
                 'id_kunjungan_simrs' => $crow['id_kunjungan_simrs'],
                 'tgl_registrasi' => $crow['tgl_registrasi_display'],
                 'no_rm' => $crow['no_rm'],
+                'nama_pasien' => $crow['nama_pasien'] ?? null,
                 'jenis_layanan' => $crow['poliklinik'],
                 'sep_jenis' => $crow['sep_jenis'],
             ];

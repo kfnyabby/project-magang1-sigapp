@@ -86,4 +86,11 @@ class TahapB10DeployTest extends TestCase
         $res->assertStatus(200);
         $this->assertEquals(0, Kunjungan::count());
     }
+
+    public function test_health_check_up_endpoint_returns_ok(): void
+    {
+        $response = $this->get('/up');
+
+        $response->assertStatus(200);
+    }
 }
