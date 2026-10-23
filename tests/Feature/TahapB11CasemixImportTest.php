@@ -475,4 +475,47 @@ class TahapB11CasemixImportTest extends TestCase
             'message' => 'Jumlah baris (3) melebihi batas maksimal 2 baris.',
         ]);
     }
+
+    public function test_pasien_column_is_not_overwritten_by_nama_validasi_casemix(): void
+    {
+        $headers = [
+            'ID KUNJUNGAN',
+            'TANGGAL REGISTRASI',
+            'NO RM',
+            'PASIEN',
+            'SPESIALIS',
+            'ASURANSI',
+            'SEP',
+            'NAMA VALIDASI CASEMIX',
+        ];
+
+        $rows = [
+            ['600001', '20-10-2026 08:00', '000099991', 'Budi Santoso Asli', 'Bedah Onkologi', 'BPJS', '0205R0121026V000091', 'dr. Verifikator Casemix'],
+            ['600002', '20-10-2026 08:30', '000099992', 'Siti Rahma Asli', 'Bedah Onkologi', 'BPJS', '0205R0121026V000092', 'Petugas Validator'],
+        ];
+
+        $file = $this->createCsvFile('casemix_with_validator.csv', $headers, $rows);
+
+        $previewResp = $this->actingAs($this->picUser)->postJson('/api/imports/preview', ['file' => $file]);
+        $previewResp->assertStatus(200);
+
+        $token = $previewResp->json('preview_token');
+
+        // Check baris endpoint
+        $barisResp = $this->actingAs($this->picUser)->getJson("/api/imports/preview/{$token}/baris");
+        $barisResp->assertStatus(200);
+        $barisData = $barisResp->json('data');
+
+        $this->assertSame('Budi Santoso Asli', $barisData[0]['nama_pasien']);
+        $this->assertSame('Siti Rahma Asli', $barisData[1]['nama_pasien']);
+
+        // Check confirmation and stored kunjungan record
+        $confirmResp = $this->actingAs($this->picUser)->postJson('/api/imports', ['preview_token' => $token]);
+        $confirmResp->assertStatus(201);
+
+        $kunjungan1 = Kunjungan::where('id_kunjungan_simrs', 600001)->first();
+        $this->assertNotNull($kunjungan1);
+        $this->assertSame('Budi Santoso Asli', $kunjungan1->nama_pasien);
+        $this->assertNotSame('dr. Verifikator Casemix', $kunjungan1->nama_pasien);
+    }
 }

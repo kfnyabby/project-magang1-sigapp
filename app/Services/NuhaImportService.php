@@ -217,8 +217,19 @@ class NuhaImportService
                 $colMap['tgl_registrasi'] = $col;
             } elseif (str_contains($text, 'NO RM') || str_contains($text, 'NORM')) {
                 $colMap['no_rm'] = $col;
-            } elseif (str_contains($text, 'PASIEN') || str_contains($text, 'NAMA')) {
-                $colMap['nama_pasien'] = $col;
+            } elseif (
+                (str_contains($text, 'PASIEN') || str_contains($text, 'NAMA'))
+                && ! str_contains($text, 'VALIDASI')
+                && ! str_contains($text, 'CASEMIX')
+                && ! str_contains($text, 'DOKTER')
+                && ! str_contains($text, 'DPJP')
+                && ! str_contains($text, 'PETUGAS')
+                && ! str_contains($text, 'USER')
+                && ! str_contains($text, 'OPERATOR')
+            ) {
+                if (! isset($colMap['nama_pasien']) || str_contains($text, 'PASIEN')) {
+                    $colMap['nama_pasien'] = $col;
+                }
             } elseif (str_contains($text, 'JENIS KELAMIN') || $text === 'JK') {
                 $colMap['jenis_kelamin'] = $col;
             } elseif (str_contains($text, 'UMUR')) {
