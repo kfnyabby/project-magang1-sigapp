@@ -455,7 +455,7 @@ export const ImportPage: React.FC = () => {
   );
 
   return (
-    <div className="p-8 space-y-6 max-w-6xl">
+    <div className="p-8 space-y-6 w-full">
       {/* Title */}
       <div>
         <h1 className="text-xl font-bold text-ink">Import Casemix SIMRS</h1>
@@ -900,14 +900,14 @@ export const ImportPage: React.FC = () => {
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-surface-tableHeader border-b border-border text-[11px] font-semibold text-ink-secondary uppercase">
-                  <th className="py-2.5 px-4">NAMA FILE</th>
-                  <th className="py-2.5 px-4">JENIS SUMBER</th>
-                  <th className="py-2.5 px-4">RENTANG TANGGAL</th>
-                  <th className="py-2.5 px-4">JUMLAH</th>
-                  <th className="py-2.5 px-4">STATUS</th>
-                  <th className="py-2.5 px-4">DIIMPORT OLEH</th>
-                  <th className="py-2.5 px-4">TANGGAL IMPORT</th>
-                  <th className="py-2.5 px-4">AKSI</th>
+                  <th className="py-3 px-4 min-w-[280px]">NAMA FILE</th>
+                  <th className="py-3 px-4 whitespace-nowrap">JENIS SUMBER</th>
+                  <th className="py-3 px-4 whitespace-nowrap">RENTANG TANGGAL</th>
+                  <th className="py-3 px-4 whitespace-nowrap">JUMLAH</th>
+                  <th className="py-3 px-4 whitespace-nowrap">STATUS</th>
+                  <th className="py-3 px-4 whitespace-nowrap">DIIMPORT OLEH</th>
+                  <th className="py-3 px-4 whitespace-nowrap">TANGGAL IMPORT</th>
+                  <th className="py-3 px-4 whitespace-nowrap text-right">AKSI</th>
                 </tr>
               </thead>
               <tbody>
@@ -915,21 +915,26 @@ export const ImportPage: React.FC = () => {
                   const isDeleted = batch.status === 'dihapus';
                   return (
                     <tr key={batch.id} className="border-b border-border/50 hover:bg-surface/30">
-                      <td className="py-2.5 px-4 font-medium text-ink">
-                        {batch.nama_file}
+                      <td className="py-3 px-4 font-medium text-ink">
+                        <div className="flex items-start gap-2.5">
+                          <FileSpreadsheet className="w-4 h-4 text-teal flex-shrink-0 mt-0.5" />
+                          <span className="font-semibold text-ink break-all leading-relaxed" title={batch.nama_file}>
+                            {batch.nama_file}
+                          </span>
+                        </div>
                       </td>
-                      <td className="py-2.5 px-4">
+                      <td className="py-3 px-4 whitespace-nowrap">
                         <Badge variant="blue">
                           {formatJenisSumber(batch.jenis_sumber)}
                         </Badge>
                       </td>
-                      <td className="py-2.5 px-4 text-ink-secondary">
+                      <td className="py-3 px-4 whitespace-nowrap text-ink-secondary">
                         {formatRentangTanggal(batch.tanggal_awal, batch.tanggal_akhir)}
                       </td>
-                      <td className="py-2.5 px-4 font-semibold text-teal">
+                      <td className="py-3 px-4 whitespace-nowrap font-semibold text-teal">
                         +{formatAngka(batch.jumlah_baru)}
                       </td>
-                      <td className="py-2.5 px-4">
+                      <td className="py-3 px-4 whitespace-nowrap">
                         {isDeleted ? (
                           <Badge
                             variant="gray"
@@ -941,12 +946,12 @@ export const ImportPage: React.FC = () => {
                           <Badge variant="ok">Aktif</Badge>
                         )}
                       </td>
-                      <td className="py-2.5 px-4">{batch.diimport_oleh || '—'}</td>
-                      <td className="py-2.5 px-4 text-ink-secondary">
+                      <td className="py-3 px-4 whitespace-nowrap text-ink font-medium">{batch.diimport_oleh || '—'}</td>
+                      <td className="py-3 px-4 whitespace-nowrap text-ink-secondary">
                         {formatTanggalWaktu(batch.created_at)}
                       </td>
-                      <td className="py-2.5 px-4">
-                        <div className="flex items-center gap-3">
+                      <td className="py-3 px-4 whitespace-nowrap text-right">
+                        <div className="flex items-center justify-end gap-3">
                           <Link
                             to={`/kasus?import_batch_id=${batch.id}`}
                             className="text-teal hover:text-teal-hover font-medium underline underline-offset-2"
