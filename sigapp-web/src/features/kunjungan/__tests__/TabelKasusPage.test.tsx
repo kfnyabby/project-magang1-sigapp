@@ -303,7 +303,7 @@ describe('TabelKasusPage', () => {
       })
     );
 
-    renderTabelKasus('/kasus?potensi_pending_id=3&page=2&sep_jenis=valid');
+    renderTabelKasus('/kasus?potensi_pending_id=3&page=2&sep_jenis=valid&status_kendala_id=1');
 
     await screen.findByText('Pasien Contoh A');
 
@@ -311,9 +311,56 @@ describe('TabelKasusPage', () => {
     expect(capturedUrl).toContain('potensi_pending_id=3');
     expect(capturedUrl).toContain('page=2');
     expect(capturedUrl).toContain('sep_jenis=valid');
+    expect(capturedUrl).toContain('status_kendala_id=1');
+
+    // Dropdown status kendala terpilih sesuai URL
+    const selectStatusKendala = screen.getByLabelText('Filter Status Kendala') as HTMLSelectElement;
+    expect(selectStatusKendala.value).toBe('1');
 
     // Check pagination teks
     expect(screen.getByText(/Menampilkan 51–100 dari 100 kunjungan/i)).toBeInTheDocument();
+  });
+
+  it('dropdown status kendala menyinkronkan status_kendala_id ke URL, memicu filter aktif, dan dibersihkan oleh tombol reset', async () => {
+    let capturedUrl = '';
+    server.use(
+      http.get('*/kunjungan', ({ request }) => {
+        capturedUrl = request.url;
+        return HttpResponse.json({
+          data: [mockKunjungan1],
+          meta: { current_page: 1, per_page: 50, total: 1 },
+        });
+      })
+    );
+
+    renderTabelKasus('/kasus');
+
+    await screen.findByText('Pasien Contoh A');
+
+    // Tombol reset filter awalnya belum ada karena belum ada filter aktif
+    expect(screen.queryByRole('button', { name: /Reset filter/i })).not.toBeInTheDocument();
+
+    const selectStatusKendala = screen.getByLabelText('Filter Status Kendala') as HTMLSelectElement;
+    await userEvent.selectOptions(selectStatusKendala, '2');
+
+    // Nilai dropdown berubah dan URL memuat status_kendala_id=2
+    expect(selectStatusKendala.value).toBe('2');
+    await waitFor(() => {
+      expect(capturedUrl).toContain('status_kendala_id=2');
+    });
+
+    // Tombol reset filter sekarang muncul karena filter status kendala aktif
+    const resetBtn = await screen.findByRole('button', { name: /Reset filter/i });
+    expect(resetBtn).toBeInTheDocument();
+
+    // Klik tombol reset filter
+    await userEvent.click(resetBtn);
+
+    // Filter status kendala kembali kosong dan tombol reset hilang
+    await waitFor(() => {
+      expect(selectStatusKendala.value).toBe('');
+      expect(screen.queryByRole('button', { name: /Reset filter/i })).not.toBeInTheDocument();
+    });
   });
 
   it('tombol Export Excel memanggil endpoint export dengan filter aktif dan mengunduh blob', async () => {
@@ -561,6 +608,171 @@ describe('TabelKasusPage', () => {
     expect(
       await within(dialog).findByText('Fitur hapus semua dinonaktifkan di lingkungan ini.')
     ).toBeInTheDocument();
+  });
+
+  it('label tabel dan drawer berubah seketika setelah override dengan refetch yang dibuat lambat di mock, dan pembatalan mengembalikan label', async () => {
+    let slowRefetchActive = false;
+
+    server.use(
+      http.get('*/kunjungan', async () => {
+        if (slowRefetchActive) {
+          // Buat refetch lambat (1500ms) untuk membuktikan UI update seketika dari cache
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+        return HttpResponse.json({
+          data: [mockKunjunganInvalidSep],
+          meta: { current_page: 1, per_page: 50, total: 1 },
+        });
+      }),
+      http.get('*/kunjungan/104', async () => {
+        if (slowRefetchActive) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+        return HttpResponse.json(mockKunjunganInvalidSep);
+      }),
+      http.post('*/kunjungan/104/sep-override', () => {
+        slowRefetchActive = true;
+        return HttpResponse.json({
+          id: 104,
+          sep_jenis: 'tidak_valid',
+          sep_efektif: 'valid',
+          sep_ditandai: true,
+          sep_override: {
+            status: 'valid_manual',
+            alasan: 'Verifikasi jaminan manual RS',
+            oleh: 'Rima',
+            pada: '2026-10-23 10:00:00',
+          },
+          version: 2,
+        });
+      }),
+      http.delete('*/kunjungan/104/sep-override', () => {
+        slowRefetchActive = true;
+        return HttpResponse.json({
+          id: 104,
+          sep_jenis: 'tidak_valid',
+          sep_efektif: 'tidak_valid',
+          sep_ditandai: false,
+          sep_override: null,
+          version: 3,
+        });
+      })
+    );
+
+    const user = userEvent.setup();
+
+    renderTabelKasus();
+
+    // Pastikan data Pasien Contoh E dengan status tidak valid muncul di tabel
+    expect(await screen.findByText('Pasien Contoh E')).toBeInTheDocument();
+    expect(screen.getByText('Tidak valid')).toBeInTheDocument();
+
+    // Buka EditKasusDrawer dengan mengklik baris
+    await user.click(screen.getByText('Pasien Contoh E'));
+
+    // Drawer terbuka dan memuat kunjungan
+    const drawer = await screen.findByRole('dialog', { name: /Edit kasus/i });
+    expect(drawer).toBeInTheDocument();
+    expect(within(drawer).getByText('Versi 1')).toBeInTheDocument();
+
+    // Klik tombol Tandai di dalam drawer
+    const tandaiBtn = within(drawer).getByRole('button', { name: 'Tandai' });
+    await user.click(tandaiBtn);
+
+    // Dialog override terbuka
+    const overrideDialog = await screen.findByRole('dialog', { name: /Tandai Jenis SEP/i });
+    expect(overrideDialog).toBeInTheDocument();
+
+    // Isi alasan dan submit
+    const alasanInput = within(overrideDialog).getByLabelText(/Alasan Override/i);
+    await user.type(alasanInput, 'Verifikasi jaminan manual RS');
+
+    const simpanBtn = within(overrideDialog).getByRole('button', { name: /Simpan override/i });
+    await user.click(simpanBtn);
+
+    // Seketika setelah simpan (meskipun refetch lambat 1500ms):
+    // 1. Badge di drawer berubah menjadi "Valid · manual" dan Versi 2
+    expect(await within(drawer).findByText('Valid · manual')).toBeInTheDocument();
+    expect(within(drawer).getByText('Versi 2')).toBeInTheDocument();
+
+    // 2. Badge di tabel juga berubah seketika menjadi "Valid · manual"
+    expect(screen.getAllByText('Valid · manual').length).toBeGreaterThanOrEqual(1);
+
+    // Sekarang uji pembatalan override:
+    // Klik "Batalkan override" di drawer
+    const batalOverrideBtn = await within(drawer).findByRole('button', { name: /Batalkan override/i });
+    await user.click(batalOverrideBtn);
+
+    // Seketika setelah pembatalan:
+    // Label drawer dan tabel kembali menjadi "Tidak valid", tombol "Tandai" kembali, dan versi menjadi 3
+    expect(await within(drawer).findByText('Versi 3')).toBeInTheDocument();
+    expect(screen.getAllByText('Tidak valid').length).toBeGreaterThanOrEqual(1);
+    expect(within(drawer).getByRole('button', { name: 'Tandai' })).toBeInTheDocument();
+  });
+
+  it('filter baru tersambung URL dan masuk hitungan filter aktif (Jenis SEP Batal, SEP bersama, File import #id, dan per_page)', async () => {
+    renderTabelKasus();
+
+    await screen.findByText('Pasien Contoh A');
+
+    // 1. Opsi "Batal" pada Jenis SEP
+    const selectSep = screen.getByLabelText('Filter Jenis SEP');
+    expect(within(selectSep).getByRole('option', { name: 'Batal' })).toBeInTheDocument();
+
+    await userEvent.selectOptions(selectSep, 'batal');
+    expect(screen.getByRole('button', { name: /Reset filter/i })).toBeInTheDocument();
+
+    // Reset filter
+    await userEvent.click(screen.getByRole('button', { name: /Reset filter/i }));
+    expect(screen.queryByRole('button', { name: /Reset filter/i })).not.toBeInTheDocument();
+
+    // 2. Kontrol "SEP bersama" (semua/ya/tidak)
+    const selectSepBersama = screen.getByLabelText('Filter SEP Bersama');
+    expect(within(selectSepBersama).getByRole('option', { name: /Semua/i })).toBeInTheDocument();
+    expect(within(selectSepBersama).getByRole('option', { name: /Ya/i })).toBeInTheDocument();
+    expect(within(selectSepBersama).getByRole('option', { name: /Tidak/i })).toBeInTheDocument();
+
+    await userEvent.selectOptions(selectSepBersama, 'true');
+    expect(screen.getByRole('button', { name: /Reset filter/i })).toBeInTheDocument();
+
+    await userEvent.selectOptions(selectSepBersama, 'false');
+    expect(screen.getByRole('button', { name: /Reset filter/i })).toBeInTheDocument();
+
+    await userEvent.selectOptions(selectSepBersama, '');
+    expect(screen.queryByRole('button', { name: /Reset filter/i })).not.toBeInTheDocument();
+
+    // 3. Pemilih per_page (25/50/100)
+    const selectPerPage = screen.getByLabelText('Filter Per Halaman');
+    expect(within(selectPerPage).getByRole('option', { name: /25/i })).toBeInTheDocument();
+    expect(within(selectPerPage).getByRole('option', { name: /50/i })).toBeInTheDocument();
+    expect(within(selectPerPage).getByRole('option', { name: /100/i })).toBeInTheDocument();
+
+    await userEvent.selectOptions(selectPerPage, '25');
+    expect(screen.getByRole('button', { name: /Reset filter/i })).toBeInTheDocument();
+
+    await userEvent.selectOptions(selectPerPage, '100');
+    expect(screen.getByRole('button', { name: /Reset filter/i })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /Reset filter/i }));
+    expect(screen.queryByRole('button', { name: /Reset filter/i })).not.toBeInTheDocument();
+  });
+
+  it('menampilkan lencana "File import #id" dengan tombol hapus ketika import_batch_id ada di URL', async () => {
+    renderTabelKasus('/kasus?import_batch_id=42');
+
+    await screen.findByText('Pasien Contoh A');
+
+    // Lencana File import #42 muncul
+    expect(screen.getByText('File import #42')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Reset filter/i })).toBeInTheDocument();
+
+    // Tombol hapus lencana file import
+    const hapusImportBtn = screen.getByRole('button', { name: /Hapus filter file import #42/i });
+    await userEvent.click(hapusImportBtn);
+
+    // Lencana dan reset filter hilang
+    expect(screen.queryByText('File import #42')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Reset filter/i })).not.toBeInTheDocument();
   });
 });
 

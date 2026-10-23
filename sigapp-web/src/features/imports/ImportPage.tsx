@@ -1,15 +1,25 @@
-import React, { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useRef, useMemo } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { importApi } from '@/api/endpoints';
 import { queryKeys } from '@/lib/query-keys';
 import {
   ImportPreviewResponse,
-  ImportConfirmResponse,
+  BatchConfirmResultItem,
+  ImportHistoryItem,
+  ImportPreviewBarisItem,
 } from '@/api/types';
 import { Badge } from '@/components/ui/Badge';
+import { SepBadge } from '@/components/ui/SepBadge';
 import { useToast } from '@/components/ui/Toast';
-import { formatTanggalWaktu, formatAngka } from '@/lib/format';
+import {
+  formatTanggalWaktu,
+  formatAngka,
+  formatRentangTanggal,
+  formatJenisSumber,
+} from '@/lib/format';
+import { useAuth } from '@/context/AuthContext';
+import { HapusImportDialog } from './HapusImportDialog';
 import {
   UploadCloud,
   FileSpreadsheet,
@@ -19,11 +29,245 @@ import {
   ArrowRight,
   RefreshCw,
   RotateCcw,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  Bell,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { GoneError, ForbiddenError, ValidationError } from '@/api/client';
 
 type ImportStep = 1 | 2 | 3;
+
+interface PreviewFileItem {
+  file: File;
+  preview: ImportPreviewResponse;
+}
+
+interface ImportPreviewTableProps {
+  token: string;
+}
+
+const ImportPreviewTable: React.FC<ImportPreviewTableProps> = ({ token }) => {
+  const [page, setPage] = useState<number>(1);
+  const [status, setStatus] = useState<string>('');
+  const [search, setSearch] = useState<string>('');
+
+  const {
+    data: barisResponse,
+    isLoading,
+    isFetching,
+  } = useQuery({
+    queryKey: queryKeys.imports.previewBaris(token, {
+      page,
+      per_page: 50,
+      status: status || undefined,
+      q: search || undefined,
+    }),
+    queryFn: () =>
+      importApi.previewBaris(token, {
+        page,
+        per_page: 50,
+        status: status || undefined,
+        q: search || undefined,
+      }),
+    enabled: !!token,
+  });
+
+  const rows = barisResponse?.data || [];
+  const meta = barisResponse?.meta || {
+    current_page: 1,
+    per_page: 50,
+    total: 0,
+    last_page: 1,
+  };
+
+  const renderSepBadge = (sepJenis: ImportPreviewBarisItem['sep_jenis']) => {
+    return <SepBadge sepEfektif={sepJenis} showActions={false} />;
+  };
+
+  const renderStatusBarisBadge = (statusBaris: ImportPreviewBarisItem['status_baris']) => {
+    switch (statusBaris) {
+      case 'baru':
+        return <Badge variant="ok">Baru</Badge>;
+      case 'sudah_ada':
+        return <Badge variant="gray">Sudah ada</Badge>;
+      case 'duplikat_file':
+        return <Badge variant="amb">Duplikat file</Badge>;
+      case 'ditolak_asuransi':
+        return <Badge variant="bad">Ditolak asuransi</Badge>;
+      case 'bukan_bpjs':
+        return <Badge variant="bad">Bukan BPJS</Badge>;
+      case 'error':
+        return <Badge variant="bad">Error</Badge>;
+      default:
+        return <Badge variant="gray">{statusBaris}</Badge>;
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-card border border-border shadow-sm overflow-hidden">
+      {/* Table Header Controls */}
+      <div className="px-5 py-3 border-b border-border flex flex-wrap items-center justify-between gap-3 text-xs bg-surface-tableHeader">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-ink">Pratinjau Data Lengkap</span>
+          {isFetching && <RefreshCw className="w-3.5 h-3.5 text-teal animate-spin" />}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Status Filter */}
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="filter-status-baris" className="text-ink-secondary text-[11px] font-medium">
+              Status:
+            </label>
+            <select
+              id="filter-status-baris"
+              value={status}
+              onChange={(e) => {
+                setStatus(e.target.value);
+                setPage(1);
+              }}
+              className="px-2.5 py-1 text-xs border border-border rounded-control bg-white text-ink focus:outline-none focus:ring-1 focus:ring-teal"
+            >
+              <option value="">Semua status</option>
+              <option value="baru">Baru</option>
+              <option value="sudah_ada">Sudah ada</option>
+              <option value="duplikat_file">Duplikat file</option>
+              <option value="ditolak_asuransi">Ditolak asuransi</option>
+              <option value="bukan_bpjs">Bukan BPJS</option>
+              <option value="error">Error</option>
+            </select>
+          </div>
+
+          {/* Kotak Cari */}
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-ink-secondary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Cari no. RM / nama / SEP..."
+              className="pl-8 pr-3 py-1 text-xs border border-border rounded-control bg-white text-ink placeholder:text-ink-secondary/70 focus:outline-none focus:ring-1 focus:ring-teal w-52"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Table Content */}
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr className="bg-surface-tableHeader border-b border-border text-[11px] font-semibold text-ink-secondary uppercase">
+              <th className="py-2.5 px-3">TANGGAL</th>
+              <th className="py-2.5 px-3">NO. RM</th>
+              <th className="py-2.5 px-3">NAMA</th>
+              <th className="py-2.5 px-3">JK/UMUR</th>
+              <th className="py-2.5 px-3">LAYANAN</th>
+              <th className="py-2.5 px-3">DPJP</th>
+              <th className="py-2.5 px-3">ASURANSI</th>
+              <th className="py-2.5 px-3">SEP</th>
+              <th className="py-2.5 px-3">KETERANGAN</th>
+              <th className="py-2.5 px-3">STATUS BARIS</th>
+              <th className="py-2.5 px-3">ALASAN</th>
+            </tr>
+          </thead>
+          <tbody>
+            {isLoading ? (
+              <tr>
+                <td colSpan={11} className="py-8 text-center text-ink-secondary">
+                  <div className="flex items-center justify-center gap-2">
+                    <RefreshCw className="w-4 h-4 text-teal animate-spin" />
+                    <span>Memuat baris data pratinjau...</span>
+                  </div>
+                </td>
+              </tr>
+            ) : rows.length > 0 ? (
+              rows.map((row) => (
+                <tr
+                  key={row.nomor_baris}
+                  className="border-b border-border/50 hover:bg-surface/40"
+                >
+                  <td className="py-2 px-3 whitespace-nowrap">{row.tgl_registrasi || '—'}</td>
+                  <td className="py-2 px-3 font-mono text-[11px] font-semibold text-ink whitespace-nowrap">
+                    {row.no_rm || '—'}
+                  </td>
+                  <td className="py-2 px-3 font-medium text-ink max-w-[160px] truncate" title={row.nama_pasien || ''}>
+                    {row.nama_pasien || '—'}
+                  </td>
+                  <td className="py-2 px-3 whitespace-nowrap text-ink-secondary">
+                    {row.jenis_kelamin || '—'} / {row.umur !== null && row.umur !== undefined ? `${row.umur} th` : '—'}
+                  </td>
+                  <td className="py-2 px-3 max-w-[140px] truncate" title={row.jenis_layanan || ''}>
+                    {row.jenis_layanan || '—'}
+                  </td>
+                  <td className="py-2 px-3 max-w-[140px] truncate text-ink-secondary" title={row.dpjp || ''}>
+                    {row.dpjp || '—'}
+                  </td>
+                  <td className="py-2 px-3 whitespace-nowrap">{row.asuransi || '—'}</td>
+                  <td className="py-2 px-3">
+                    <div className="space-y-0.5">
+                      <div className="font-mono text-[11px] text-ink">{row.no_sep || '—'}</div>
+                      <div>{renderSepBadge(row.sep_jenis)}</div>
+                    </div>
+                  </td>
+                  <td className="py-2 px-3 max-w-[140px] truncate text-ink-secondary" title={row.keterangan || row.tindak_lanjut_igd || ''}>
+                    {row.keterangan || row.tindak_lanjut_igd || '—'}
+                  </td>
+                  <td className="py-2 px-3 whitespace-nowrap">{renderStatusBarisBadge(row.status_baris)}</td>
+                  <td className="py-2 px-3 text-ink-secondary max-w-[160px] truncate" title={row.alasan || ''}>
+                    {row.alasan || '—'}
+                  </td>
+                </tr>
+              ))
+            ) : (
+              <tr>
+                <td colSpan={11} className="py-6 text-center text-xs text-ink-secondary">
+                  Tidak ada baris data yang cocok dengan filter atau kata kunci pencarian.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Pagination Controls */}
+      <div className="px-5 py-3 border-t border-border flex items-center justify-between text-xs bg-surface-tableHeader">
+        <div className="text-ink-secondary">
+          Menampilkan <span className="font-semibold text-ink">{rows.length}</span> dari{' '}
+          <span className="font-semibold text-ink">{formatAngka(meta.total)}</span> baris
+          {meta.last_page > 1 && ` (Halaman ${meta.current_page} dari ${meta.last_page})`}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={page <= 1 || isFetching}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="px-3 py-1 bg-white border border-border rounded-control text-ink hover:bg-surface disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1 font-medium transition-colors"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+            Sebelumnya
+          </button>
+          <span className="text-ink font-medium px-1">
+            {meta.current_page} / {meta.last_page || 1}
+          </span>
+          <button
+            type="button"
+            disabled={page >= meta.last_page || isFetching}
+            onClick={() => setPage((p) => p + 1)}
+            className="px-3 py-1 bg-white border border-border rounded-control text-ink hover:bg-surface disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1 font-medium transition-colors"
+          >
+            Berikutnya
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const ImportPage: React.FC = () => {
   const navigate = useNavigate();
@@ -32,14 +276,19 @@ export const ImportPage: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [step, setStep] = useState<ImportStep>(1);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewFiles, setPreviewFiles] = useState<PreviewFileItem[]>([]);
+  const [activeTabIndex, setActiveTabIndex] = useState<number>(0);
   const [dragOver, setDragOver] = useState<boolean>(false);
   const [clientError, setClientError] = useState<string | null>(null);
   const [kolomHilang, setKolomHilang] = useState<string[]>([]);
+  const [selectedBatchToDelete, setSelectedBatchToDelete] = useState<ImportHistoryItem | null>(null);
 
-  // Preview & Confirm state
-  const [previewData, setPreviewData] = useState<ImportPreviewResponse | null>(null);
-  const [confirmResult, setConfirmResult] = useState<ImportConfirmResponse | null>(null);
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin_pic';
+
+  // Batch Confirm Results
+  const [batchResults, setBatchResults] = useState<BatchConfirmResultItem[]>([]);
+  const [pemberitahuanBaruCount, setPemberitahuanBaruCount] = useState<number>(0);
 
   // Import History Query
   const { data: history = [], isLoading: isLoadingHistory } = useQuery({
@@ -47,18 +296,24 @@ export const ImportPage: React.FC = () => {
     queryFn: importApi.history,
   });
 
-  // Mutation: Upload & Preview
-  const previewMutation = useMutation({
-    mutationFn: (file: File) => importApi.preview(file),
-    onSuccess: (data) => {
-      setPreviewData(data);
+  // Upload Mutation
+  const uploadMutation = useMutation({
+    mutationFn: async (files: File[]) => {
+      const previews = await Promise.all(files.map((file) => importApi.preview(file)));
+      return files.map((file, idx) => ({
+        file,
+        preview: previews[idx],
+      }));
+    },
+    onSuccess: (items) => {
+      setPreviewFiles(items);
+      setActiveTabIndex(0);
       setStep(2);
       setClientError(null);
       setKolomHilang([]);
     },
     onError: (err: unknown) => {
       if (err instanceof ValidationError) {
-        // Backend returns error message and optionally missing columns
         const errPayload = err.errors as Record<string, string[]>;
         const rawMsg = err.message || 'File tidak valid.';
         if (rawMsg.includes('Kolom file tidak sesuai:')) {
@@ -80,16 +335,20 @@ export const ImportPage: React.FC = () => {
     },
   });
 
-  // Mutation: Confirm
-  const confirmMutation = useMutation({
-    mutationFn: (token: string) => importApi.confirm(token),
-    onSuccess: (result) => {
-      setConfirmResult(result);
+  // Batch Confirm Mutation
+  const batchConfirmMutation = useMutation({
+    mutationFn: (tokens: string[]) => importApi.batchConfirm(tokens),
+    onSuccess: (response) => {
+      setBatchResults(response.data);
+      const matchCount = response.pemberitahuan_rencana?.jumlah_baru ?? 0;
+      setPemberitahuanBaruCount(matchCount);
       setStep(3);
       queryClient.invalidateQueries({ queryKey: queryKeys.imports.history });
       queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.pemberitahuan.all });
+      const totalImported = response.data.reduce((sum, item) => sum + item.jumlah_baru, 0);
       toast.success(
-        `${result.baris_diimport} baris baru berhasil diimport ke sistem.`,
+        `${totalImported} baris baru dari ${response.data.length} file berhasil diimport ke sistem.`,
         'Import Berhasil'
       );
     },
@@ -110,49 +369,57 @@ export const ImportPage: React.FC = () => {
     },
   });
 
-  const validateAndUpload = (file: File) => {
+  const validateAndUpload = (files: File[]) => {
     setClientError(null);
     setKolomHilang([]);
 
-    // Validasi ekstensi
-    const validExts = ['.xlsx', '.xls', '.csv'];
-    const fileName = file.name.toLowerCase();
-    const isValidExt = validExts.some((ext) => fileName.endsWith(ext));
+    if (files.length === 0) return;
 
-    if (!isValidExt) {
+    if (files.length > 6) {
+      setClientError('Maksimal 6 file sekaligus.');
+      return;
+    }
+
+    const validExts = ['.xlsx', '.xls', '.csv'];
+    const hasInvalidExt = files.some((f) => {
+      const fileName = f.name.toLowerCase();
+      return !validExts.some((ext) => fileName.endsWith(ext));
+    });
+
+    if (hasInvalidExt) {
       setClientError('Format file harus berupa .xlsx, .xls, atau .csv.');
       return;
     }
 
-    // Validasi ukuran: maks 10 MB (10 * 1024 * 1024 byte)
-    if (file.size > 10 * 1024 * 1024) {
+    const hasTooLarge = files.some((f) => f.size > 10 * 1024 * 1024);
+    if (hasTooLarge) {
       setClientError('Ukuran file melebihi batas maksimal 10 MB.');
       return;
     }
 
-    setSelectedFile(file);
-    previewMutation.mutate(file);
+    uploadMutation.mutate(files);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      validateAndUpload(e.target.files[0]);
+    if (e.target.files) {
+      validateAndUpload(Array.from(e.target.files));
     }
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragOver(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      validateAndUpload(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files) {
+      validateAndUpload(Array.from(e.dataTransfer.files));
     }
   };
 
   const handleReset = () => {
     setStep(1);
-    setSelectedFile(null);
-    setPreviewData(null);
-    setConfirmResult(null);
+    setPreviewFiles([]);
+    setActiveTabIndex(0);
+    setBatchResults([]);
+    setPemberitahuanBaruCount(0);
     setClientError(null);
     setKolomHilang([]);
     if (fileInputRef.current) {
@@ -160,23 +427,44 @@ export const ImportPage: React.FC = () => {
     }
   };
 
-  const handleConfirm = () => {
-    if (previewData?.preview_token) {
-      confirmMutation.mutate(previewData.preview_token);
+  const handleConfirmAll = () => {
+    const tokens = previewFiles.map((p) => p.preview.preview_token);
+    if (tokens.length > 0) {
+      batchConfirmMutation.mutate(tokens);
     }
   };
+
+  // Warning bila dua file bertipe sama
+  const duplicateSources = useMemo(() => {
+    const counts: Record<string, number> = {};
+    previewFiles.forEach((p) => {
+      const s = p.preview.jenis_sumber || 'umum';
+      counts[s] = (counts[s] || 0) + 1;
+    });
+    return Object.entries(counts)
+      .filter(([_, count]) => count > 1)
+      .map(([src]) => formatJenisSumber(src));
+  }, [previewFiles]);
+
+  const activeItem = previewFiles[activeTabIndex];
+  const activePreview = activeItem?.preview;
+
+  const totalBarisBaruSemua = previewFiles.reduce(
+    (sum, p) => sum + (p.preview.baris_baru || 0),
+    0
+  );
 
   return (
     <div className="p-8 space-y-6 max-w-6xl">
       {/* Title */}
       <div>
-        <h1 className="text-xl font-bold text-ink">Import NUHA</h1>
+        <h1 className="text-xl font-bold text-ink">Import Casemix SIMRS</h1>
         <p className="text-xs text-ink-secondary mt-0.5">
-          Unggah file export kunjungan SIMRS untuk memperbarui data potensi pending rawat jalan.
+          Unggah hingga 6 file export kunjungan SIMRS untuk memperbarui data potensi pending rawat jalan.
         </p>
       </div>
 
-      {/* Step Indicators persis seperti mockup 4 */}
+      {/* Step Indicators */}
       <div className="grid grid-cols-3 gap-2 bg-surface-tableHeader p-1.5 rounded-control border border-border select-none text-xs font-medium">
         <div
           className={cn(
@@ -244,6 +532,7 @@ export const ImportPage: React.FC = () => {
             ref={fileInputRef}
             onChange={handleFileChange}
             accept=".xlsx,.xls,.csv"
+            multiple
             className="hidden"
             id="file-upload"
           />
@@ -261,17 +550,17 @@ export const ImportPage: React.FC = () => {
               dragOver
                 ? 'border-teal bg-teal/5'
                 : 'border-border hover:border-teal/60 hover:bg-surface/50',
-              previewMutation.isPending && 'pointer-events-none opacity-60'
+              uploadMutation.isPending && 'pointer-events-none opacity-60'
             )}
           >
-            {previewMutation.isPending ? (
+            {uploadMutation.isPending ? (
               <div className="flex flex-col items-center gap-3">
                 <RefreshCw className="w-10 h-10 text-teal animate-spin" />
                 <p className="text-sm font-semibold text-ink">
                   Menganalisis data file...
                 </p>
                 <p className="text-xs text-ink-secondary">
-                  Memeriksa duplikasi, klasifikasi SEP, dan memetakan poliklinik.
+                  Memeriksa duplikasi, klasifikasi SEP, asuransi, dan pemetaan poliklinik.
                 </p>
               </div>
             ) : (
@@ -283,7 +572,7 @@ export const ImportPage: React.FC = () => {
                   Tarik dan lepas file di sini atau klik untuk memilih file
                 </p>
                 <p className="text-xs text-ink-secondary mt-1">
-                  Mendukung format .xlsx, .xls, .csv hingga maksimal 10 MB
+                  Mendukung hingga 6 file (.xlsx, .xls, .csv) maksimal 10 MB per file
                 </p>
               </>
             )}
@@ -291,18 +580,57 @@ export const ImportPage: React.FC = () => {
         </div>
       )}
 
-      {/* LANGKAH 2: Pratinjau (Persis Mockup 4) */}
-      {step === 2 && previewData && (
+      {/* LANGKAH 2: Pratinjau Lengkap Berbasis Tab */}
+      {step === 2 && activePreview && (
         <div className="space-y-4">
-          {/* File bar */}
+          {/* Peringatan bila dua file bertipe sama */}
+          {duplicateSources.length > 0 && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-card bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E] text-xs flex items-center gap-2 font-medium"
+            >
+              <AlertCircle className="w-4 h-4 flex-shrink-0 text-[#D97706]" />
+              <span>
+                Peringatan: Terdapat lebih dari satu file dengan jenis sumber yang sama ({duplicateSources.join(', ')}). Pastikan file tidak saling tumpang tindih.
+              </span>
+            </div>
+          )}
+
+          {/* Tab Bar Jenis Sumber File */}
+          <div className="flex border-b border-border gap-1 overflow-x-auto">
+            {previewFiles.map((item, idx) => {
+              const isActive = idx === activeTabIndex;
+              const label = `${formatJenisSumber(item.preview.jenis_sumber)} (${formatAngka(item.preview.total_baris)} baris)`;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setActiveTabIndex(idx)}
+                  className={cn(
+                    'px-4 py-2.5 text-xs font-semibold rounded-t-control border-t border-l border-r transition-colors flex items-center gap-2 whitespace-nowrap',
+                    isActive
+                      ? 'bg-white border-border text-teal border-b-2 border-b-white -mb-px shadow-sm'
+                      : 'bg-surface/60 border-transparent text-ink-secondary hover:text-ink hover:bg-surface'
+                  )}
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active File Info Bar */}
           <div className="bg-white rounded-card border border-border px-5 py-3 flex items-center justify-between shadow-sm text-xs">
             <div className="flex items-center gap-2 font-medium text-ink">
               <FileSpreadsheet className="w-4 h-4 text-teal" />
-              <span className="font-semibold">{selectedFile?.name || 'File Data Pasien'}</span>
+              <span className="font-semibold">{activeItem.file.name}</span>
               <span className="text-ink-secondary">·</span>
               <span className="text-ink-secondary">
-                {formatAngka(previewData.total_baris)} baris terbaca
+                {formatAngka(activePreview.total_baris)} baris terbaca
               </span>
+              <span className="text-ink-secondary">·</span>
+              <Badge variant="blue">{formatJenisSumber(activePreview.jenis_sumber)}</Badge>
             </div>
             <button
               type="button"
@@ -313,18 +641,18 @@ export const ImportPage: React.FC = () => {
             </button>
           </div>
 
-          {/* 5 Kartu Angka Metrik persis mockup 4 */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          {/* 6 Kartu Angka Metrik */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <div className="bg-white rounded-card border border-border p-4 shadow-sm">
               <div className="text-2xl font-bold text-ink">
-                {formatAngka(previewData.baris_baru)}
+                {formatAngka(activePreview.baris_baru)}
               </div>
               <div className="text-xs text-ink-secondary mt-1">Baris baru</div>
             </div>
 
             <div className="bg-white rounded-card border border-border p-4 shadow-sm">
               <div className="text-2xl font-bold text-ink">
-                {formatAngka(previewData.baris_sudah_ada)}
+                {formatAngka(activePreview.baris_sudah_ada)}
               </div>
               <div className="text-xs text-ink-secondary mt-1">
                 Sudah ada (dilewati)
@@ -333,7 +661,7 @@ export const ImportPage: React.FC = () => {
 
             <div className="bg-white rounded-card border border-border p-4 shadow-sm">
               <div className="text-2xl font-bold text-ink">
-                {formatAngka(previewData.duplikat_dalam_file)}
+                {formatAngka(activePreview.duplikat_dalam_file)}
               </div>
               <div className="text-xs text-ink-secondary mt-1">
                 ID dobel dalam file
@@ -342,16 +670,23 @@ export const ImportPage: React.FC = () => {
 
             <div className="bg-white rounded-card border border-border p-4 shadow-sm">
               <div className="text-2xl font-bold text-ink">
-                {formatAngka(previewData.baris_error)}
+                {formatAngka(activePreview.baris_error)}
               </div>
               <div className="text-xs text-ink-secondary mt-1">Baris error</div>
             </div>
 
             <div className="bg-white rounded-card border border-border p-4 shadow-sm">
               <div className="text-2xl font-bold text-ink">
-                {formatAngka(previewData.baris_bukan_bpjs)}
+                {formatAngka(activePreview.baris_bukan_bpjs)}
               </div>
               <div className="text-xs text-ink-secondary mt-1">Bukan BPJS</div>
+            </div>
+
+            <div className="bg-white rounded-card border border-border p-4 shadow-sm">
+              <div className="text-2xl font-bold text-ink">
+                {formatAngka(activePreview.baris_ditolak_asuransi || 0)}
+              </div>
+              <div className="text-xs text-ink-secondary mt-1">Ditolak asuransi</div>
             </div>
           </div>
 
@@ -360,95 +695,58 @@ export const ImportPage: React.FC = () => {
             {/* Rincian SEP */}
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-ink">Klasifikasi SEP:</span>
-              <Badge variant="ok">Valid {formatAngka(previewData.sep.valid)}</Badge>
+              <Badge variant="ok">Valid {formatAngka(activePreview.sep.valid)}</Badge>
               <Badge variant="inap">
-                Rawat inap {formatAngka(previewData.sep.rawat_inap)}
+                Rawat inap {formatAngka(activePreview.sep.rawat_inap)}
+              </Badge>
+              <Badge variant="gray">
+                Batal {formatAngka(activePreview.sep.batal || 0)}
               </Badge>
               <Badge variant="bad">
-                Tidak valid {formatAngka(previewData.sep.tidak_valid)}
+                Tidak valid {formatAngka(activePreview.sep.tidak_valid)}
               </Badge>
               <span className="text-ink-secondary mx-1">·</span>
               <Badge variant="blue">
-                SEP bersama: {formatAngka(previewData.sep_bersama.jumlah_sep)} SEP (
-                {formatAngka(previewData.sep_bersama.jumlah_kunjungan)} kunjungan)
+                SEP bersama: {formatAngka(activePreview.sep_bersama.jumlah_sep)} SEP (
+                {formatAngka(activePreview.sep_bersama.jumlah_kunjungan)} kunjungan)
               </Badge>
             </div>
 
             {/* Jenis Layanan Baru */}
-            <div>
-              <div className="font-semibold text-ink mb-1.5">
-                Jenis layanan baru yang akan dibuat ({previewData.jenis_layanan_baru.length})
-              </div>
-              {previewData.jenis_layanan_baru.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {previewData.jenis_layanan_baru.slice(0, 6).map((poli, idx) => (
-                    <span
-                      key={idx}
-                      className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-surface border border-border text-ink"
-                    >
-                      {poli}
-                    </span>
-                  ))}
-                  {previewData.jenis_layanan_baru.length > 6 && (
-                    <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-surface text-ink-secondary">
-                      +{previewData.jenis_layanan_baru.length - 6} lainnya
-                    </span>
-                  )}
+            {activePreview.jenis_layanan_baru && (
+              <div>
+                <div className="font-semibold text-ink mb-1.5">
+                  Jenis layanan baru yang akan dibuat ({activePreview.jenis_layanan_baru.length})
                 </div>
-              ) : (
-                <span className="text-xs text-ink-secondary italic">
-                  Tidak ada jenis layanan baru yang perlu ditambahkan.
-                </span>
-              )}
-            </div>
+                {activePreview.jenis_layanan_baru.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activePreview.jenis_layanan_baru.slice(0, 6).map((poli, idx) => (
+                      <span
+                        key={idx}
+                        className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-surface border border-border text-ink"
+                      >
+                        {poli}
+                      </span>
+                    ))}
+                    {activePreview.jenis_layanan_baru.length > 6 && (
+                      <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-surface text-ink-secondary">
+                        +{activePreview.jenis_layanan_baru.length - 6} lainnya
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-xs text-ink-secondary italic">
+                    Tidak ada jenis layanan baru yang perlu ditambahkan.
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Contoh Baris Table */}
-          <div className="bg-white rounded-card border border-border shadow-sm overflow-hidden">
-            <div className="px-5 py-3 border-b border-border text-xs font-semibold text-ink">
-              Contoh Data Kunjungan (10 Baris Pertama)
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-surface-tableHeader border-b border-border text-[11px] font-semibold text-ink-secondary uppercase">
-                    <th className="py-2.5 px-4">ID SIMRS</th>
-                    <th className="py-2.5 px-4">TANGGAL</th>
-                    <th className="py-2.5 px-4">NO. RM</th>
-                    <th className="py-2.5 px-4">JENIS LAYANAN</th>
-                    <th className="py-2.5 px-4">SEP</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {previewData.contoh_baris.map((row, idx) => {
-                    let badgeVar: 'ok' | 'inap' | 'bad' = 'bad';
-                    let badgeTxt = 'Tidak valid';
-                    if (row.sep_jenis === 'valid') {
-                      badgeVar = 'ok';
-                      badgeTxt = 'Valid';
-                    } else if (row.sep_jenis === 'rawat_inap') {
-                      badgeVar = 'inap';
-                      badgeTxt = 'Rawat inap';
-                    }
+          {/* Tabel Pratinjau Lengkap GET /imports/preview/{token}/baris */}
+          <ImportPreviewTable token={activePreview.preview_token} />
 
-                    return (
-                      <tr key={idx} className="border-b border-border/50 hover:bg-surface/40">
-                        <td className="py-2.5 px-4 font-mono">{row.id_kunjungan_simrs}</td>
-                        <td className="py-2.5 px-4">{row.tgl_registrasi}</td>
-                        <td className="py-2.5 px-4 font-mono">{row.no_rm}</td>
-                        <td className="py-2.5 px-4">{row.jenis_layanan}</td>
-                        <td className="py-2.5 px-4">
-                          <Badge variant={badgeVar}>{badgeTxt}</Badge>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Bottom Bar persis mockup 4 */}
+          {/* Bottom Bar: Tombol Konfirmasi Batch */}
           <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
             <p className="text-xs text-ink-secondary">
               Pratinjau berlaku 60 menit dan hanya dapat dikonfirmasi oleh Anda.
@@ -464,53 +762,101 @@ export const ImportPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={handleConfirm}
-                disabled={previewData.baris_baru === 0 || confirmMutation.isPending}
+                onClick={handleConfirmAll}
+                disabled={totalBarisBaruSemua === 0 || batchConfirmMutation.isPending}
                 className="px-5 py-2 bg-teal hover:bg-teal-hover active:bg-teal text-white text-xs font-semibold rounded-control shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
               >
-                {confirmMutation.isPending && (
+                {batchConfirmMutation.isPending && (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                 )}
-                Konfirmasi import
+                Konfirmasi semua ({previewFiles.length} file)
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* LANGKAH 3: Selesai */}
-      {step === 3 && confirmResult && (
-        <div className="bg-white rounded-card border border-border p-8 shadow-sm text-center max-w-md mx-auto space-y-5">
-          <div className="w-16 h-16 rounded-full bg-[#DCF3E8] text-[#0B5A3A] flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-10 h-10" />
-          </div>
-
-          <div>
+      {/* LANGKAH 3: Selesai (Hasil per File) */}
+      {step === 3 && batchResults.length > 0 && (
+        <div className="bg-white rounded-card border border-border p-8 shadow-sm max-w-xl mx-auto space-y-5">
+          <div className="text-center space-y-2">
+            <div className="w-16 h-16 rounded-full bg-[#DCF3E8] text-[#0B5A3A] flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-10 h-10" />
+            </div>
             <h2 className="text-lg font-bold text-ink">Import Berhasil Diselesaikan</h2>
-            <p className="text-xs text-ink-secondary mt-1">
-              Data kunjungan dari SIMRS NUHA telah berhasil disimpan ke database.
+            <p className="text-xs text-ink-secondary">
+              Sebanyak{' '}
+              <strong className="text-ink">
+                {formatAngka(batchResults.reduce((sum, r) => sum + r.jumlah_baru, 0))} baris baru
+              </strong>{' '}
+              dari {batchResults.length} file berhasil disimpan ke database.
             </p>
           </div>
 
-          <div className="bg-surface rounded-control p-4 border border-border text-xs space-y-2 text-left">
-            <div className="flex justify-between">
-              <span className="text-ink-secondary">Baris baru diimport:</span>
-              <span className="font-semibold text-ink">
-                {formatAngka(confirmResult.baris_diimport)} baris
-              </span>
+          {/* Banner Pemberitahuan Rencana */}
+          {pemberitahuanBaruCount > 0 && (
+            <div
+              data-testid="banner-pemberitahuan-rencana"
+              className="bg-amber-50 border border-amber-200 rounded-card p-4 flex items-center justify-between gap-3 text-xs"
+            >
+              <div className="flex items-start gap-2.5 text-amber-900">
+                <Bell className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">
+                    {pemberitahuanBaruCount} kunjungan baru cocok dengan rencana kasus!
+                  </p>
+                  <p className="text-amber-700 text-[11px] mt-0.5">
+                    Kunjungan pasien sesuai tanggal rencana yang sebelumnya ditentukan telah masuk ke sistem.
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/pemberitahuan"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-medium rounded-control shadow-sm shrink-0 text-xs"
+              >
+                <span>Lihat Pemberitahuan</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
             </div>
-            <div className="flex justify-between">
-              <span className="text-ink-secondary">Sudah ada (dilewati):</span>
-              <span className="font-semibold text-ink">
-                {formatAngka(confirmResult.baris_dilewati)} baris
-              </span>
-            </div>
-            <div className="flex justify-between border-t border-border pt-2">
-              <span className="text-ink-secondary">Total baris diproses:</span>
-              <span className="font-semibold text-ink">
-                {formatAngka(confirmResult.total_baris)} baris
-              </span>
-            </div>
+          )}
+
+          {/* Daftar Hasil per File */}
+          <div className="space-y-3">
+            {batchResults.map((result) => (
+              <div
+                key={result.import_id}
+                className="bg-surface rounded-control p-3.5 border border-border text-xs space-y-2"
+              >
+                <div className="flex items-center justify-between font-semibold text-ink">
+                  <div className="flex items-center gap-2 truncate pr-2">
+                    <FileSpreadsheet className="w-4 h-4 text-teal flex-shrink-0" />
+                    <span className="truncate">{result.nama_file}</span>
+                  </div>
+                  <Badge variant="blue">{formatJenisSumber(result.jenis_sumber)}</Badge>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-ink-secondary text-[11px] pt-1.5 border-t border-border/60">
+                  <div>
+                    Baris baru:{' '}
+                    <span className="font-semibold text-teal">
+                      +{formatAngka(result.jumlah_baru)}
+                    </span>
+                  </div>
+                  <div>
+                    Dilewati:{' '}
+                    <span className="font-semibold text-ink">
+                      {formatAngka(result.jumlah_dilewati)}
+                    </span>
+                  </div>
+                  <div>
+                    Error:{' '}
+                    <span className="font-semibold text-badge-bad-text">
+                      {formatAngka(result.jumlah_error)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
 
           <div className="flex items-center justify-center gap-3 pt-2">
@@ -540,7 +886,7 @@ export const ImportPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-teal" />
             <span className="text-xs font-semibold text-ink">
-              Riwayat Batch Import Terakhir
+              Riwayat Batch Import
             </span>
           </div>
         </div>
@@ -555,30 +901,72 @@ export const ImportPage: React.FC = () => {
               <thead>
                 <tr className="bg-surface-tableHeader border-b border-border text-[11px] font-semibold text-ink-secondary uppercase">
                   <th className="py-2.5 px-4">NAMA FILE</th>
-                  <th className="py-2.5 px-4">BARIS BARU</th>
-                  <th className="py-2.5 px-4">DILEWATI</th>
+                  <th className="py-2.5 px-4">JENIS SUMBER</th>
+                  <th className="py-2.5 px-4">RENTANG TANGGAL</th>
+                  <th className="py-2.5 px-4">JUMLAH</th>
+                  <th className="py-2.5 px-4">STATUS</th>
                   <th className="py-2.5 px-4">DIIMPORT OLEH</th>
-                  <th className="py-2.5 px-4">TANGGAL</th>
+                  <th className="py-2.5 px-4">TANGGAL IMPORT</th>
+                  <th className="py-2.5 px-4">AKSI</th>
                 </tr>
               </thead>
               <tbody>
-                {history.slice(0, 5).map((batch) => (
-                  <tr key={batch.id} className="border-b border-border/50 hover:bg-surface/30">
-                    <td className="py-2.5 px-4 font-medium text-ink">
-                      {batch.nama_file}
-                    </td>
-                    <td className="py-2.5 px-4 font-semibold text-teal">
-                      +{formatAngka(batch.jumlah_baru)}
-                    </td>
-                    <td className="py-2.5 px-4 text-ink-secondary">
-                      {formatAngka(batch.jumlah_dilewati)}
-                    </td>
-                    <td className="py-2.5 px-4">{batch.diimport_oleh || '—'}</td>
-                    <td className="py-2.5 px-4 text-ink-secondary">
-                      {formatTanggalWaktu(batch.created_at)}
-                    </td>
-                  </tr>
-                ))}
+                {history.map((batch) => {
+                  const isDeleted = batch.status === 'dihapus';
+                  return (
+                    <tr key={batch.id} className="border-b border-border/50 hover:bg-surface/30">
+                      <td className="py-2.5 px-4 font-medium text-ink">
+                        {batch.nama_file}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <Badge variant="blue">
+                          {formatJenisSumber(batch.jenis_sumber)}
+                        </Badge>
+                      </td>
+                      <td className="py-2.5 px-4 text-ink-secondary">
+                        {formatRentangTanggal(batch.tanggal_awal, batch.tanggal_akhir)}
+                      </td>
+                      <td className="py-2.5 px-4 font-semibold text-teal">
+                        +{formatAngka(batch.jumlah_baru)}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        {isDeleted ? (
+                          <Badge
+                            variant="gray"
+                            title={`Dihapus oleh ${batch.dihapus_oleh || 'sistem'} pada ${formatTanggalWaktu(batch.dihapus_pada)}`}
+                          >
+                            Dihapus
+                          </Badge>
+                        ) : (
+                          <Badge variant="ok">Aktif</Badge>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4">{batch.diimport_oleh || '—'}</td>
+                      <td className="py-2.5 px-4 text-ink-secondary">
+                        {formatTanggalWaktu(batch.created_at)}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="flex items-center gap-3">
+                          <Link
+                            to={`/kasus?import_batch_id=${batch.id}`}
+                            className="text-teal hover:text-teal-hover font-medium underline underline-offset-2"
+                          >
+                            Lihat data
+                          </Link>
+                          {isAdmin && !isDeleted && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedBatchToDelete(batch)}
+                              className="text-badge-bad-text hover:text-[#85180f] font-medium underline underline-offset-2"
+                            >
+                              Hapus data file ini
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -588,6 +976,13 @@ export const ImportPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Dialog Hapus Data File Import */}
+      <HapusImportDialog
+        isOpen={!!selectedBatchToDelete}
+        onClose={() => setSelectedBatchToDelete(null)}
+        batch={selectedBatchToDelete}
+      />
     </div>
   );
 };

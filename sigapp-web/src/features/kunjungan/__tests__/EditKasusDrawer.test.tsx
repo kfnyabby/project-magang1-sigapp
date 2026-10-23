@@ -359,7 +359,9 @@ describe('EditKasusDrawer & SEP Override', () => {
         };
         return HttpResponse.json({
           id: 104,
-          sep_jenis: 'valid',
+          sep_jenis: 'tidak_valid',
+          sep_efektif: 'valid',
+          sep_ditandai: true,
           sep_override: currentOverride,
           version: 2,
         });
@@ -369,7 +371,11 @@ describe('EditKasusDrawer & SEP Override', () => {
         currentOverride = null;
         return HttpResponse.json({
           id: 104,
+          sep_jenis: 'tidak_valid',
+          sep_efektif: 'tidak_valid',
+          sep_ditandai: false,
           sep_override: null,
+          version: 3,
         });
       })
     );

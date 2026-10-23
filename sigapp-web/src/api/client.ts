@@ -3,12 +3,19 @@ import { clearAuthSession, getToken } from '@/lib/auth';
 export class ApiError extends Error {
   status: number;
   errors?: Record<string, string[]>;
+  data?: Record<string, unknown>;
 
-  constructor(status: number, message: string, errors?: Record<string, string[]>) {
+  constructor(
+    status: number,
+    message: string,
+    errors?: Record<string, string[]>,
+    data?: Record<string, unknown>
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.errors = errors;
+    this.data = data;
   }
 }
 
@@ -57,9 +64,10 @@ export class ValidationError extends ApiError {
 
   constructor(
     message = 'Data yang diberikan tidak valid.',
-    errors: Record<string, string[]> = {}
+    errors: Record<string, string[]> = {},
+    data?: Record<string, unknown>
   ) {
-    super(422, message, errors);
+    super(422, message, errors, data);
     this.name = 'ValidationError';
     this.errors = errors;
   }
@@ -136,9 +144,10 @@ export const request = async <T>(
   if (!response.ok) {
     let message = `Permintaan gagal dengan status ${response.status}.`;
     let errors: Record<string, string[]> | undefined;
+    let errorData: Record<string, unknown> | undefined;
 
     try {
-      const errorData = await response.json();
+      errorData = (await response.json()) as Record<string, unknown>;
       if (errorData) {
         if (typeof errorData.message === 'string') {
           message = errorData.message;
@@ -176,14 +185,14 @@ export const request = async <T>(
     }
 
     if (response.status === 422) {
-      throw new ValidationError(message, errors || {});
+      throw new ValidationError(message, errors || {}, errorData);
     }
 
     if (response.status === 429) {
       throw new TooManyRequestsError(message, errors);
     }
 
-    throw new ApiError(response.status, message, errors);
+    throw new ApiError(response.status, message, errors, errorData);
   }
 
   // If 204 No Content

@@ -20,6 +20,8 @@ export const queryKeys = {
   },
   imports: {
     history: ['imports', 'history'] as const,
+    previewBaris: (token: string, params?: Record<string, unknown>) =>
+      ['imports', 'preview-baris', token, params] as const,
   },
   dashboard: {
     ringkasan: (params?: { bulan?: string; tanggal_dari?: string; tanggal_sampai?: string }) =>
@@ -37,6 +39,11 @@ export const queryKeys = {
   },
   adminAudit: {
     list: (params?: Record<string, unknown>) => ['admin', 'audit-log', params] as const,
+  },
+  pemberitahuan: {
+    all: ['pemberitahuan'] as const,
+    list: (params?: Record<string, unknown>) => ['pemberitahuan', 'list', params] as const,
+    ringkasan: (params?: Record<string, unknown>) => ['pemberitahuan', 'ringkasan', params] as const,
   },
 };
 

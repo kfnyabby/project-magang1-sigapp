@@ -1,10 +1,13 @@
 import React from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/context/AuthContext';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/components/ui/Toast';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NetworkStatusBanner } from './NetworkStatusBanner';
+import { pemberitahuanApi } from '@/api/endpoints';
+import { queryKeys } from '@/lib/query-keys';
 
 interface NavItemConfig {
   label: string;
@@ -13,6 +16,7 @@ interface NavItemConfig {
 
 const mainNavItems: NavItemConfig[] = [
   { label: 'Tabel Kasus', to: '/' },
+  { label: 'Pemberitahuan', to: '/pemberitahuan' },
   { label: 'Import NUHA', to: '/imports' },
   { label: 'Saran Fragmentasi', to: '/saran-fragmentasi' },
   { label: 'Dashboard', to: '/dashboard' },
@@ -41,6 +45,14 @@ export const AppLayout: React.FC = () => {
   };
 
   const roleLabel = user?.role === 'admin_pic' ? 'Admin PIC' : 'PIC';
+
+  const { data: ringkasanData } = useQuery({
+    queryKey: queryKeys.pemberitahuan.ringkasan(),
+    queryFn: () => pemberitahuanApi.ringkasan(),
+    refetchInterval: 60_000,
+    enabled: !!user,
+  });
+  const jumlahBaru = ringkasanData?.jumlah_baru ?? 0;
 
   return (
     <div className="flex min-h-screen bg-surface">
@@ -74,13 +86,21 @@ export const AppLayout: React.FC = () => {
                 key={item.to}
                 to={item.to}
                 className={cn(
-                  'block px-3.5 py-2 rounded-control text-xs font-medium transition-colors',
+                  'flex items-center justify-between px-3.5 py-2 rounded-control text-xs font-medium transition-colors',
                   isItemActive
                     ? 'bg-teal text-white shadow-sm'
                     : 'text-[#D5DDDB] hover:bg-sidebar-hover hover:text-white'
                 )}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {item.to === '/pemberitahuan' && jumlahBaru > 0 && (
+                  <span
+                    data-testid="pemberitahuan-badge"
+                    className="ml-auto inline-flex items-center justify-center px-1.5 py-0.5 min-w-[18px] text-[10px] font-bold rounded-full bg-[#FCEBC8] text-[#7A4A04]"
+                  >
+                    {jumlahBaru}
+                  </span>
+                )}
               </NavLink>
             );
           })}

@@ -234,6 +234,7 @@ export const MasterDataPage: React.FC = () => {
                       <th className="py-2.5 px-4">Nama Kategori</th>
                       <th className="py-2.5 px-4 text-center">Ada Gabung</th>
                       <th className="py-2.5 px-4">Strategi Gabung</th>
+                      <th className="py-2.5 px-4 text-center">Tanggal Rencana</th>
                     </>
                   )}
 
@@ -332,6 +333,20 @@ export const MasterDataPage: React.FC = () => {
                               </span>
                             ) : (
                               '-'
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-center">
+                            {item.butuh_tanggal_rencana ? (
+                              <div className="flex flex-col items-center">
+                                <Badge variant="blue">Ya</Badge>
+                                {item.label_tanggal_rencana && (
+                                  <span className="text-[11px] text-ink-secondary mt-0.5 max-w-[120px] truncate" title={item.label_tanggal_rencana}>
+                                    {item.label_tanggal_rencana}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-ink-secondary">-</span>
                             )}
                           </td>
                         </>

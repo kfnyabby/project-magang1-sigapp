@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppLayout } from '../AppLayout';
 import { AuthProvider } from '@/context/AuthContext';
 import { ToastProvider } from '@/components/ui/Toast';
@@ -11,14 +12,25 @@ const renderLayout = (user: { id: number; name: string; role: 'pic' | 'admin_pic
   setToken('token-uji');
   setStoredUser(user);
 
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        staleTime: Infinity,
+      },
+    },
+  });
+
   return render(
-    <MemoryRouter initialEntries={['/']}>
-      <AuthProvider>
-        <ToastProvider>
-          <AppLayout />
-        </ToastProvider>
-      </AuthProvider>
-    </MemoryRouter>
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider>
+          <ToastProvider>
+            <AppLayout />
+          </ToastProvider>
+        </AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>
   );
 };
 
@@ -33,6 +45,7 @@ describe('AppLayout Sidebar', () => {
     expect(screen.getByText('Import NUHA')).toBeInTheDocument();
     expect(screen.getByText('Saran Fragmentasi')).toBeInTheDocument();
     expect(screen.getByText('Dashboard')).toBeInTheDocument();
+    expect(screen.getByText('Pemberitahuan')).toBeInTheDocument();
 
     // Menu admin tidak boleh ada
     expect(screen.queryByTestId('admin-nav-group')).not.toBeInTheDocument();

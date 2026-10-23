@@ -8,9 +8,13 @@ import {
   UserOption,
   UserOptionsResponse,
   ImportPreviewResponse,
+  ImportPreviewBarisResponse,
+  BatchConfirmResponse,
   ImportConfirmResponse,
   ImportHistoryItem,
   ImportHistoryResponse,
+  ImportDampakResponse,
+  DeleteImportResponse,
   RiwayatPasienResponse,
   KelompokTagihanDetail,
   CreateKelompokPayload,
@@ -24,6 +28,10 @@ import {
   UpdateUserPayload,
   AuditLogListResponse,
   AuditLogFilterParams,
+  PemberitahuanRencanaItem,
+  PemberitahuanListResponse,
+  PemberitahuanRingkasanResponse,
+  SepOverrideResponse,
 } from './types';
 
 export const buildQueryString = (params: Record<string, unknown>): string => {
@@ -50,21 +58,11 @@ export const kunjunganApi = {
     const res = await apiClient.patch<Kunjungan | { data: Kunjungan }>(`/kunjungan/${id}`, data);
     return 'data' in res ? (res.data as Kunjungan) : (res as Kunjungan);
   },
-  setSepOverride: (id: number, data: { status: string; alasan: string; version: number }) => {
-    return apiClient.post<{
-      id: number;
-      sep_jenis: 'valid' | 'rawat_inap' | 'tidak_valid';
-      sep_override: {
-        status: string;
-        alasan: string;
-        oleh: string;
-        pada: string;
-      };
-      version: number;
-    }>(`/kunjungan/${id}/sep-override`, data);
+  setSepOverride: (id: number, data: { status: string; alasan: string; version: number }): Promise<SepOverrideResponse> => {
+    return apiClient.post<SepOverrideResponse>(`/kunjungan/${id}/sep-override`, data);
   },
-  removeSepOverride: (id: number, version: number) => {
-    return apiClient.delete<{ id: number; sep_override: null }>(
+  removeSepOverride: (id: number, version: number): Promise<SepOverrideResponse> => {
+    return apiClient.delete<SepOverrideResponse>(
       `/kunjungan/${id}/sep-override`,
       { version }
     );
@@ -109,6 +107,20 @@ export const saranFragmentasiApi = {
   },
 };
 
+export const pemberitahuanApi = {
+  list: (params: { status?: 'baru' | 'semua' | string; saya?: boolean; page?: number; per_page?: number } = {}) => {
+    const qs = buildQueryString(params as Record<string, unknown>);
+    return apiClient.get<PemberitahuanListResponse>(`/pemberitahuan${qs}`);
+  },
+  ringkasan: (params: { saya?: boolean } = {}) => {
+    const qs = buildQueryString(params as Record<string, unknown>);
+    return apiClient.get<PemberitahuanRingkasanResponse>(`/pemberitahuan/ringkasan${qs}`);
+  },
+  updateStatus: (id: number, status: 'ditangani' | 'diabaikan') => {
+    return apiClient.patch<PemberitahuanRencanaItem>(`/pemberitahuan/${id}`, { status });
+  },
+};
+
 export const masterApi = {
   list: async (resource: string): Promise<MasterItem[]> => {
     const res = await apiClient.get<MasterListResponse>(
@@ -128,14 +140,35 @@ export const importApi = {
     formData.append('file', file);
     return apiClient.post<ImportPreviewResponse>('/imports/preview', formData);
   },
+  previewBaris: (
+    token: string,
+    params: { page?: number; per_page?: number; status?: string; q?: string } = {}
+  ): Promise<ImportPreviewBarisResponse> => {
+    const qs = buildQueryString(params as Record<string, unknown>);
+    return apiClient.get<ImportPreviewBarisResponse>(`/imports/preview/${token}/baris${qs}`);
+  },
   confirm: (previewToken: string): Promise<ImportConfirmResponse> => {
     return apiClient.post<ImportConfirmResponse>('/imports', {
       preview_token: previewToken,
     });
   },
+  batchConfirm: (previewTokens: string[]): Promise<BatchConfirmResponse> => {
+    return apiClient.post<BatchConfirmResponse>('/imports/batch', {
+      preview_tokens: previewTokens,
+    });
+  },
   history: async (): Promise<ImportHistoryItem[]> => {
     const res = await apiClient.get<ImportHistoryResponse>('/imports');
     return res.data;
+  },
+  dampak: (id: number): Promise<ImportDampakResponse> => {
+    return apiClient.get<ImportDampakResponse>(`/imports/${id}/dampak`);
+  },
+  delete: (
+    id: number,
+    data: { konfirmasi: string; urai_kelompok?: boolean }
+  ): Promise<DeleteImportResponse> => {
+    return apiClient.delete<DeleteImportResponse>(`/imports/${id}`, data);
   },
 };
 

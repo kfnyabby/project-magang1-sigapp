@@ -20,13 +20,13 @@ class KunjunganResource extends JsonResource
     public function toArray(Request $request): array
     {
         // sep_bersama: jumlah kunjungan dengan no_sep yang sama.
-        // Hanya dihitung bila sep_jenis valid, selainnya 1.
+        // Hanya dihitung bila sep_efektif valid, selainnya 1.
         $jumlahKunjungan = 1;
-        if ($this->sep_jenis === 'valid' && ! empty($this->no_sep)) {
+        if ($this->sep_efektif === 'valid' && ! empty($this->no_sep)) {
             if (isset($this->sep_kunjungan_count)) {
                 $jumlahKunjungan = (int) $this->sep_kunjungan_count;
             } else {
-                $jumlahKunjungan = Kunjungan::where('no_sep', $this->no_sep)->count();
+                $jumlahKunjungan = Kunjungan::where('no_sep', $this->no_sep)->whereSepEfektif('valid')->count();
             }
         }
 
@@ -54,6 +54,8 @@ class KunjunganResource extends JsonResource
             'no_sep' => $this->no_sep,
             'sep_valid' => (bool) $this->sep_valid,
             'sep_jenis' => $this->sep_jenis,
+            'sep_efektif' => $this->sep_efektif,
+            'sep_ditandai' => (bool) $this->sep_override_status,
             'sep_override' => $sepOverride,
             'sep_bersama' => [
                 'jumlah_kunjungan' => $jumlahKunjungan,
@@ -100,6 +102,10 @@ class KunjunganResource extends JsonResource
                 ];
             }),
             'tarif' => $this->tarif !== null ? (float) $this->tarif : null,
+            'tanggal_rencana' => $this->tanggal_rencana ? \Carbon\Carbon::parse($this->tanggal_rencana)->format('Y-m-d') : null,
+            'pemberitahuan_baru' => isset($this->pemberitahuan_baru)
+                ? (int) $this->pemberitahuan_baru
+                : (isset($this->pemberitahuan_baru_count) ? (int) $this->pemberitahuan_baru_count : $this->when(isset($this->pemberitahuan_baru), fn () => (int) $this->pemberitahuan_baru)),
             'version' => (int) $this->version,
         ];
     }

@@ -18,12 +18,15 @@ class PotensiPending extends Model
         'prioritas',
         'ada_gabung',
         'strategi_gabung',
+        'butuh_tanggal_rencana',
+        'label_tanggal_rencana',
         'is_active',
     ];
 
     protected $casts = [
         'prioritas' => 'integer',
         'ada_gabung' => 'boolean',
+        'butuh_tanggal_rencana' => 'boolean',
         'is_active' => 'boolean',
     ];
 

@@ -22,17 +22,18 @@ src/lib (format, auth, query-keys), src/routes. Satu fitur = satu folder berisi 
 - Font: IBM Plex Sans (400/500/600), ukuran dasar 13px. Sudut: 6px (kontrol), 8px (kartu).
 - Warna: ink #14202B, teal (aksi utama) #0F766E, sidebar #0E2A2B, latar #F4F6F5, garis #D5DDDB / #B9C4C2,
   header tabel #EEF2F1, teks sekunder #4A5B66.
-- Lencana (latar/teks): ok #DCF3E8/#0B5A3A (Valid, Selesai, Layak); rawat inap #E8E3F8/#4B2E9A;
-  tidak valid #FBE0DC/#9B1C12; abu #E3E8E7/#3F4E58 (Digabung, Tahan); kuning #FCEBC8/#7A4A04 (Belum selesai, peringatan);
-  biru #DCEBFA/#0B4F8A (Utama, SEP bersama).
-- Token ini didefinisikan SATU kali di konfigurasi Tailwind dan dipakai lewat kelas; jangan menulis hex di komponen.
+- Lencana (latar/teks): ok #DCF3E8/#0B5A3A (Valid, Selesai, Layak); inap #E8E3F8/#4B2E9A (Rawat inap);
+  bad #FBE0DC/#9B1C12 (Tidak valid); gray #E3E8E7/#3F4E58 (Digabung, Tahan, Batal); amb #FCEBC8/#7A4A04 (Belum selesai, peringatan);
+  blue #DCEBFA/#0B4F8A (Utama, SEP bersama).
+- Token ini didefinisikan SATU kali di konfigurasi Tailwind (badge.ok, badge.inap, badge.bad, badge.gray, badge.amb, badge.blue)
+  dan dipakai lewat varian komponen Badge (<Badge variant="ok|inap|bad|gray|amb|blue">); jangan menulis hex di komponen.
 - Jangan memakai emoji sebagai ikon; pakai ikon lucide-react bila perlu. Kontras teks minimal AA.
 
 ## Aturan kode
 1. TypeScript strict, tanpa `any`. Tipe response API ada di src/api/types.ts dan dipakai di seluruh aplikasi.
 2. Semua panggilan API lewat satu klien (src/api/client.ts). Komponen tidak memanggil fetch langsung.
 3. Server state memakai TanStack Query dengan query key terpusat; form memakai React Hook Form + Zod.
-4. Teks UI dan pesan error dalam Bahasa Indonesia, tersimpan di satu tempat (src/lib/text.ts) bila dipakai berulang.
+4. Teks UI dan pesan error dalam Bahasa Indonesia.
 5. Setiap fitur baru punya test (Vitest + Testing Library; panggilan API di-mock dengan MSW).
 6. Aksesibilitas dasar: label pada input, fokus terlihat, dialog dapat ditutup dengan Esc, tabel punya header semantik.
 7. Akhiri tiap tugas dengan ringkasan: file diubah, keputusan, hal ambigu. Jangan menebak aturan bisnis: tanyakan.
@@ -45,21 +46,36 @@ src/lib (format, auth, query-keys), src/routes. Satu fitur = satu folder berisi 
   410 -> pratinjau import kedaluwarsa. 403 pada konfirmasi import -> pratinjau milik pengguna lain.
 - Tanggal dari API (mis. "2026-10-06 17:35") diperlakukan sebagai waktu lokal RS tanpa konversi zona waktu;
   tampilkan format id-ID ("06 Okt 2026 17:35").
-- GET /kunjungan: per_page maksimal 100; filter sinkron dengan URL (query string); semua filter di bawah ada di API:
-  tanggal_dari, tanggal_sampai, jenis_layanan_id, potensi_pending_id, sub_kategori_id, status_kendala_id,
-  status_klaim_id, pic_id, sep_jenis, sep_bersama, belum_diisi, q, page, per_page.
+- Filter GET /kunjungan: disinkronkan dengan URL lewat hook useKunjunganFilters (tanggal_dari, tanggal_sampai,
+  jenis_layanan_id, potensi_pending_id, sub_kategori_id, status_kendala_id, status_klaim_id, pic_id, sep_jenis,
+  sep_bersama, belum_diisi, peran_gabung, kelompok_id, import_batch_id, q, page, per_page maks 100).
+  Kontrol di KunjunganFilterBar mencakup: rentang tanggal, jenis layanan, kategori, sub-kategori, status klaim,
+  status kendala, PIC, jenis SEP (valid/rawat_inap/tidak_valid/batal), kontrol SEP bersama (semua/ya/tidak), toggle belum diisi,
+  lencana import_batch_id (dengan tombol hapus), pemilih per_page (25/50/100), dan pencarian q. Paginasi page ada di footer
+  tabel kasus.
 - PATCH /kunjungan/{id}: kirim HANYA field yang berubah + `version` terakhir yang diterima. Bila 409, muat ulang baris
   tetapi pertahankan isian pengguna di form.
 - Export: GET /export/kunjungan dengan filter aktif, unduh sebagai blob (butuh header Authorization), nama file dari Content-Disposition.
 
+## Import
+- Sumber: 4 file casemix (Rawat Jalan, Fisioterapi, IGD, Hemodialisa). Fitur ada di src/features/imports/ (ImportPage).
+  Halaman Import menerima beberapa file sekaligus (maks 6), satu tab per file berlabel jenis_sumber, pratinjau LENGKAP dari
+  GET /imports/preview/{token}/baris (Tanggal, No. RM, Nama, JK/Umur, Layanan, DPJP, Asuransi, SEP, Keterangan, Status baris,
+  Alasan; filter status, cari, halaman).
+- Konfirmasi semua file sekaligus lewat POST /imports/batch. Tangani 410 (kedaluwarsa), 403 (pratinjau milik pengguna lain),
+  422 (kolom/format tidak sesuai).
+- Baris berstatus ditolak_asuransi dan error tampil dengan alasan dan tidak ikut disimpan.
+
 ## Aturan bisnis yang harus tampak di UI
-- Kunjungan berperan_gabung = 'digabung': kategori, sub-kategori, dan status klaim DIKUNCI
-  (teks: "Ubah melalui kelompok tagihan"). Kolom lain tetap bisa diedit.
-- Berperan 'utama': kategori dan sub-kategori dikunci sesuai kelompok; status klaim boleh diubah.
-- Sub-kategori hanya yang milik kategori terpilih; mengganti kategori mengosongkan sub-kategori.
-- Jenis SEP (sep_jenis, memperhitungkan override): valid, rawat_inap, tidak_valid. SEP tidak valid menampilkan aksi "Tandai" (override + alasan wajib).
-  SEP bersama (jumlah_kunjungan > 1) ditandai.
-- Kategori punya strategi gabung: first_or_highest_tarif, highest_tarif, latest_tindakan; kolom alasan pemilihan kunjungan utama wajib sesuai pesan 422 backend.
+- Kunjungan berperan_gabung = 'digabung': kategori, sub-kategori, status klaim DIKUNCI ("Ubah melalui kelompok tagihan").
+  'utama': kategori dan sub-kategori dikunci; status klaim boleh diubah. Kirim hanya field yang berubah.
+- Label SEP SELALU dari `sep_efektif` lewat komponen tunggal SepBadge (jangan membaca sep_jenis di komponen tampilan).
+  Nilai: valid, rawat_inap, batal, tidak_valid. Bila `sep_ditandai`, tambahkan keterangan "ditandai" + tooltip dari sep_override.
+  "Tandai" hanya bila sep_efektif = tidak_valid dan belum ada override; bila ada override tampilkan "Ubah/Batalkan".
+- Tanggal rencana: input tanggal di bawah Kendala hanya bila kategori terpilih butuh_tanggal_rencana (Pre Kemo, Pre Op,
+  Fragmentasi, Kunjungan Berulang). Bila respons PATCH memuat pemberitahuan_baru > 0, tampilkan dialog untuk membuat kelompok.
+  Halaman /pemberitahuan dan lencana jumlah baru di sidebar.
+- Detail kelompok menampilkan ringkasan kelompok, tabel anggota lengkap, dan riwayat perubahan.
 - Tidak ada nilai rupiah/tagihan selain kolom tarif opsional. Import file Data Tagihan di luar lingkup (Fase 2).
 
 ## Privasi dan larangan

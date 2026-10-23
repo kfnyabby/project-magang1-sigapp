@@ -14,15 +14,37 @@ class ImportBatch extends Model
 
     protected $fillable = [
         'nama_file',
+        'jenis_sumber',
+        'tanggal_awal',
+        'tanggal_akhir',
         'jumlah_baru',
         'jumlah_dilewati',
         'jumlah_error',
         'jumlah_sep_invalid',
         'diimport_oleh_id',
+        'dihapus_pada',
+        'dihapus_oleh_id',
+        'jumlah_dihapus',
+    ];
+
+    protected $casts = [
+        'tanggal_awal' => 'date:Y-m-d',
+        'tanggal_akhir' => 'date:Y-m-d',
+        'dihapus_pada' => 'datetime',
+        'jumlah_baru' => 'integer',
+        'jumlah_dilewati' => 'integer',
+        'jumlah_error' => 'integer',
+        'jumlah_sep_invalid' => 'integer',
+        'jumlah_dihapus' => 'integer',
     ];
 
     public function diimportOleh(): BelongsTo
     {
         return $this->belongsTo(User::class, 'diimport_oleh_id');
+    }
+
+    public function dihapusOleh(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'dihapus_oleh_id');
     }
 }

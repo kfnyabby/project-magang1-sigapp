@@ -4,15 +4,18 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { X, Loader2, AlertCircle, RefreshCw, Layers, MessageCircle, Trash2 } from 'lucide-react';
-import { Kunjungan, MasterItem, UserOption } from '@/api/types';
-import { kunjunganApi, masterApi } from '@/api/endpoints';
+import { Kunjungan, KunjunganListResponse, MasterItem, UserOption } from '@/api/types';
+import { kunjunganApi, masterApi, pemberitahuanApi } from '@/api/endpoints';
+import { PemberitahuanRencanaItem } from '@/api/types';
 import { queryKeys } from '@/lib/query-keys';
 import { Badge } from '@/components/ui/Badge';
+import { SepBadge } from '@/components/ui/SepBadge';
 import { formatTanggalWaktu, formatRupiah, parseRupiah } from '@/lib/format';
 import { useToast } from '@/components/ui/Toast';
 import { ApiError, ValidationError } from '@/api/client';
 import { SepOverrideDialog } from './SepOverrideDialog';
 import { HapusKasusDialog } from './HapusKasusDialog';
+import { KecocokanRencanaDialog } from './KecocokanRencanaDialog';
 import { useDialogAccessibility } from '@/lib/useDialogAccessibility';
 import { useAuth } from '@/context/AuthContext';
 import { buildWhatsAppUrl, buildPicMessage } from '@/lib/whatsapp';
@@ -21,6 +24,7 @@ const editKasusSchema = z.object({
   potensi_pending_id: z.number().nullable(),
   sub_kategori_id: z.number().nullable(),
   kendala: z.string().nullable(),
+  tanggal_rencana: z.string().nullable().optional(),
   tindak_lanjut: z.string().nullable(),
   status_kendala_id: z.number().nullable(),
   status_klaim_id: z.number().nullable(),
@@ -34,7 +38,7 @@ interface EditKasusDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   kunjunganId: number | null;
-  onOpenMerge?: (kunjungan: Kunjungan) => void;
+  onOpenMerge?: (kunjungan: Kunjungan, cocokVisitId?: number, initialKategoriId?: number) => void;
   onOpenDetailKelompok?: (kelompokId: number) => void;
 }
 
@@ -57,12 +61,17 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [currentVersion, setCurrentVersion] = useState<number>(1);
   const [tarifDisplay, setTarifDisplay] = useState<string>('');
+  const [matchData, setMatchData] = useState<{
+    kunjungan: Kunjungan;
+    notif: PemberitahuanRencanaItem;
+  } | null>(null);
 
   // Initial baseline data to compute diff
   const [baselineValues, setBaselineValues] = useState<EditKasusFormData>({
     potensi_pending_id: null,
     sub_kategori_id: null,
     kendala: null,
+    tanggal_rencana: '',
     tindak_lanjut: null,
     status_kendala_id: null,
     status_klaim_id: null,
@@ -129,6 +138,7 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
       potensi_pending_id: null,
       sub_kategori_id: null,
       kendala: '',
+      tanggal_rencana: '',
       tindak_lanjut: '',
       status_kendala_id: null,
       status_klaim_id: null,
@@ -147,6 +157,7 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
         potensi_pending_id: kunjungan.potensi_pending?.id ?? null,
         sub_kategori_id: kunjungan.sub_kategori?.id ?? null,
         kendala: kunjungan.kendala ?? '',
+        tanggal_rencana: kunjungan.tanggal_rencana ?? '',
         tindak_lanjut: kunjungan.tindak_lanjut ?? '',
         status_kendala_id: kunjungan.status_kendala?.id ?? null,
         status_klaim_id: kunjungan.status_klaim?.id ?? null,
@@ -250,14 +261,27 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
     return list;
   }, [userOptions, kunjungan]);
 
-  // Handle changing category: reset sub-kategori
+  // Handle changing category: reset sub-kategori and clear tanggal_rencana if not applicable
   const handlePotensiChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const val = e.target.value ? Number(e.target.value) : null;
     setValue('potensi_pending_id', val, { shouldDirty: true });
     setValue('sub_kategori_id', null, { shouldDirty: true });
+    const targetPotensi = mergedPotensiPending.find((p) => p.id === val);
+    if (!targetPotensi?.butuh_tanggal_rencana) {
+      setValue('tanggal_rencana', '', { shouldDirty: true });
+    }
     clearErrors('potensi_pending_id');
     clearErrors('sub_kategori_id');
+    clearErrors('tanggal_rencana');
   };
+
+  const selectedPotensi = useMemo(() => {
+    return mergedPotensiPending.find((p) => p.id === Number(watchedPotensiPendingId));
+  }, [mergedPotensiPending, watchedPotensiPendingId]);
+
+  const needsTanggalRencana = Boolean(selectedPotensi?.butuh_tanggal_rencana);
+  const labelTanggalRencana = selectedPotensi?.label_tanggal_rencana || 'Tanggal Rencana';
+  const minTanggalRencana = kunjungan?.tgl_registrasi ? kunjungan.tgl_registrasi.slice(0, 10) : undefined;
 
   // Handle tarif input
   const handleTarifChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -281,6 +305,7 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
         potensi_pending_id: fresh.potensi_pending?.id ?? null,
         sub_kategori_id: fresh.sub_kategori?.id ?? null,
         kendala: fresh.kendala ?? '',
+        tanggal_rencana: fresh.tanggal_rencana ?? '',
         tindak_lanjut: fresh.tindak_lanjut ?? '',
         status_kendala_id: fresh.status_kendala?.id ?? null,
         status_klaim_id: fresh.status_klaim?.id ?? null,
@@ -297,6 +322,9 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
       }
       if ((currentFormValues.kendala || '') === (baselineValues.kendala || '')) {
         setValue('kendala', freshInitial.kendala);
+      }
+      if ((currentFormValues.tanggal_rencana || '') === (baselineValues.tanggal_rencana || '')) {
+        setValue('tanggal_rencana', freshInitial.tanggal_rencana);
       }
       if ((currentFormValues.tindak_lanjut || '') === (baselineValues.tindak_lanjut || '')) {
         setValue('tindak_lanjut', freshInitial.tindak_lanjut);
@@ -354,6 +382,11 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
     if ((values.kendala || '') !== (baselineValues.kendala || '')) {
       diffPayload.kendala = values.kendala ? values.kendala : null;
     }
+    const currentTanggalRencana = values.tanggal_rencana ? values.tanggal_rencana : null;
+    const initialTanggalRencana = baselineValues.tanggal_rencana ? baselineValues.tanggal_rencana : null;
+    if (currentTanggalRencana !== initialTanggalRencana) {
+      diffPayload.tanggal_rencana = currentTanggalRencana;
+    }
     if ((values.tindak_lanjut || '') !== (baselineValues.tindak_lanjut || '')) {
       diffPayload.tindak_lanjut = values.tindak_lanjut ? values.tindak_lanjut : null;
     }
@@ -382,6 +415,20 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
       // Update detail cache and list cache
       queryClient.setQueryData(queryKeys.kunjungan.detail(kunjungan.id), updated);
       queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.pemberitahuan.all });
+
+      if (updated.pemberitahuan_baru && updated.pemberitahuan_baru > 0) {
+        try {
+          const notifs = await pemberitahuanApi.list({ status: 'baru' });
+          const match = notifs.data.find((n) => n.rencana.id === updated.id);
+          if (match) {
+            setMatchData({ kunjungan: updated, notif: match });
+            return;
+          }
+        } catch {
+          // If fetching notif fails, fall through to close
+        }
+      }
 
       onClose();
     } catch (err: unknown) {
@@ -412,20 +459,73 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
     }
   };
 
+  const handleBuatKelompokFromMatch = () => {
+    if (!matchData) return;
+    const { kunjungan: updatedKunjungan, notif } = matchData;
+    setMatchData(null);
+    onClose();
+    onOpenMerge?.(updatedKunjungan, notif.cocok.id, updatedKunjungan.potensi_pending?.id);
+  };
+
+  const handleCloseMatchDialog = () => {
+    setMatchData(null);
+    onClose();
+  };
+
   // Batalkan Override SEP
   const handleRemoveSepOverride = async () => {
     if (!kunjungan) return;
     setIsCancellingOverride(true);
 
     try {
-      await kunjunganApi.removeSepOverride(kunjungan.id, currentVersion);
+      const res = await kunjunganApi.removeSepOverride(kunjungan.id, currentVersion);
       addToast({
         type: 'success',
         title: 'Override Dibatalkan',
         message: 'Override status SEP berhasil dibatalkan.',
       });
 
-      await refetchKunjungan();
+      const effectiveSep = (res.sep_jenis ?? kunjungan.sep_jenis) as 'valid' | 'rawat_inap' | 'tidak_valid' | 'batal';
+      const cancelledPayload = {
+        sep_jenis: effectiveSep,
+        sep_efektif: effectiveSep,
+        sep_ditandai: false,
+        sep_override: null,
+        version: res.version,
+      };
+
+      // 1. Perbarui cache detail
+      queryClient.setQueryData<Kunjungan>(
+        queryKeys.kunjungan.detail(kunjungan.id),
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            ...cancelledPayload,
+          };
+        }
+      );
+
+      // 2. Perbarui baris yang sama di SEMUA cache daftar kunjungan
+      queryClient.setQueriesData<KunjunganListResponse>(
+        { queryKey: ['kunjungan', 'list'] },
+        (old) => {
+          if (!old || !old.data) return old;
+          return {
+            ...old,
+            data: old.data.map((item) =>
+              item.id === kunjungan.id
+                ? {
+                    ...item,
+                    ...cancelledPayload,
+                  }
+                : item
+            ),
+          };
+        }
+      );
+
+      setCurrentVersion(res.version);
       queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 409) {
@@ -494,31 +594,15 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
           {/* Badges & Override Actions */}
           {kunjungan && (
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              {kunjungan.sep_jenis === 'valid' && (
-                <Badge variant="ok">SEP valid</Badge>
-              )}
-              {kunjungan.sep_jenis === 'rawat_inap' && (
-                <Badge variant="inap">Rawat inap</Badge>
-              )}
-              {kunjungan.sep_jenis === 'tidak_valid' && (
-                <Badge variant="bad">Tidak valid</Badge>
-              )}
-
-              {kunjungan.sep_bersama?.jumlah_kunjungan > 1 && (
-                <Badge variant="blue">
-                  SEP bersama ({kunjungan.sep_bersama.jumlah_kunjungan})
-                </Badge>
-              )}
-
-              {kunjungan.sep_jenis !== 'valid' && !kunjungan.sep_override && (
-                <button
-                  type="button"
-                  onClick={() => setIsOverrideModalOpen(true)}
-                  className="text-xs text-teal hover:text-teal-hover font-semibold hover:underline"
-                >
-                  Tandai
-                </button>
-              )}
+              <SepBadge
+                kunjungan={kunjungan}
+                onTandai={() => setIsOverrideModalOpen(true)}
+                onUbahBatalkan={() => setIsOverrideModalOpen(true)}
+                onOverrideSuccess={() => {
+                  refetchKunjungan();
+                  queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
+                }}
+              />
 
               <Badge variant="gray">Versi {currentVersion}</Badge>
             </div>
@@ -683,6 +767,32 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
                   <p className="text-[11px] text-bad">{errors.kendala.message}</p>
                 )}
               </div>
+
+              {/* Row 2.5: Tanggal rencana */}
+              {needsTanggalRencana ? (
+                <div className="space-y-1">
+                  <label htmlFor="tanggal-rencana-input" className="block font-semibold text-ink">
+                    {labelTanggalRencana}
+                  </label>
+                  <input
+                    id="tanggal-rencana-input"
+                    type="date"
+                    min={minTanggalRencana}
+                    {...register('tanggal_rencana')}
+                    className="w-full bg-white border border-border rounded-control px-3 py-2 text-ink text-xs focus:outline-none focus:ring-1 focus:ring-teal"
+                  />
+                  <p className="text-[11px] text-ink-secondary">
+                    Opsional. Minimal tanggal adalah tanggal registrasi kunjungan ({minTanggalRencana || '—'}).
+                  </p>
+                  {errors.tanggal_rencana && (
+                    <p className="text-[11px] text-bad">{errors.tanggal_rencana.message}</p>
+                  )}
+                </div>
+              ) : watchedPotensiPendingId ? (
+                <p className="text-[11px] text-ink-secondary italic">
+                  Kategori ini tidak memakai tanggal rencana.
+                </p>
+              ) : null}
 
               {/* Row 3: Tindak lanjut */}
               <div className="space-y-1">
@@ -940,17 +1050,39 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
           kunjungan={kunjungan ?? null}
           onSuccess={(updated) => {
             if (kunjungan) {
-              const fresh = {
+              const fresh: Kunjungan = {
                 ...kunjungan,
                 sep_jenis: updated.sep_jenis,
+                sep_efektif: updated.sep_efektif,
+                sep_ditandai: updated.sep_ditandai,
                 sep_override: updated.sep_override,
                 version: updated.version,
               };
               queryClient.setQueryData(queryKeys.kunjungan.detail(kunjungan.id), fresh);
+              queryClient.setQueriesData<KunjunganListResponse>(
+                { queryKey: ['kunjungan', 'list'] },
+                (old) => {
+                  if (!old || !old.data) return old;
+                  return {
+                    ...old,
+                    data: old.data.map((item) =>
+                      item.id === kunjungan.id
+                        ? {
+                            ...item,
+                            sep_jenis: updated.sep_jenis,
+                            sep_efektif: updated.sep_efektif,
+                            sep_ditandai: updated.sep_ditandai,
+                            sep_override: updated.sep_override,
+                            version: updated.version,
+                          }
+                        : item
+                    ),
+                  };
+                }
+              );
               setCurrentVersion(updated.version);
             }
             queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
-            refetchKunjungan();
           }}
         />
       )}
@@ -967,6 +1099,15 @@ export const EditKasusDrawer: React.FC<EditKasusDrawerProps> = ({
           }}
         />
       )}
+
+      {/* Dialog Kecocokan Kunjungan Pasca-Simpan */}
+      <KecocokanRencanaDialog
+        isOpen={Boolean(matchData)}
+        onClose={handleCloseMatchDialog}
+        kunjunganSumber={matchData?.kunjungan ?? null}
+        pemberitahuan={matchData?.notif ?? null}
+        onBuatKelompok={handleBuatKelompokFromMatch}
+      />
     </>
   );
 };

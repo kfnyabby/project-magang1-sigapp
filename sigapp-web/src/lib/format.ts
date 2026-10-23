@@ -66,6 +66,20 @@ export function formatTanggal(dateStr?: string | null): string {
 }
 
 /**
+ * Format rentang tanggal: "01 Okt 2026 – 06 Okt 2026" atau "01 Okt 2026"
+ */
+export function formatRentangTanggal(
+  awal?: string | null,
+  akhir?: string | null
+): string {
+  if (!awal && !akhir) return '—';
+  if (awal && !akhir) return formatTanggal(awal);
+  if (!awal && akhir) return formatTanggal(akhir);
+  if (awal === akhir) return formatTanggal(awal);
+  return `${formatTanggal(awal)} – ${formatTanggal(akhir)}`;
+}
+
+/**
  * Format angka ribuan dengan pemisah titik (id-ID)
  */
 export function formatAngka(num?: number | null): string {
@@ -91,3 +105,25 @@ export function parseRupiah(str?: string | null): number | null {
   const parsed = parseInt(digits, 10);
   return isNaN(parsed) ? null : parsed;
 }
+
+/**
+ * Format label jenis sumber import: Rawat Jalan / Fisioterapi / IGD / Hemodialisa / Umum
+ */
+export function formatJenisSumber(jenis?: string | null): string {
+  if (!jenis) return 'Umum';
+  switch (jenis.toLowerCase()) {
+    case 'rawat_jalan':
+      return 'Rawat Jalan';
+    case 'fisioterapi':
+      return 'Fisioterapi';
+    case 'igd':
+      return 'IGD';
+    case 'hemodialisa':
+      return 'Hemodialisa';
+    case 'umum':
+      return 'Umum';
+    default:
+      return jenis;
+  }
+}
+

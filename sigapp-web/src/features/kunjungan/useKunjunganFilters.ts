@@ -37,16 +37,19 @@ export function useKunjunganFilters() {
     if (sepJenis) params.sep_jenis = sepJenis;
 
     const sepBersama = searchParams.get('sep_bersama');
-    if (sepBersama !== null) params.sep_bersama = sepBersama;
+    if (sepBersama !== null && sepBersama !== '') params.sep_bersama = sepBersama;
 
     const belumDiisi = searchParams.get('belum_diisi');
-    if (belumDiisi !== null) params.belum_diisi = belumDiisi;
+    if (belumDiisi !== null && belumDiisi !== '') params.belum_diisi = belumDiisi;
 
     const peranGabung = searchParams.get('peran_gabung');
     if (peranGabung) params.peran_gabung = peranGabung;
 
     const kelompokId = searchParams.get('kelompok_id');
     if (kelompokId) params.kelompok_id = kelompokId;
+
+    const importBatchId = searchParams.get('import_batch_id');
+    if (importBatchId) params.import_batch_id = importBatchId;
 
     const q = searchParams.get('q');
     if (q) params.q = q;
@@ -55,7 +58,9 @@ export function useKunjunganFilters() {
     params.page = page ? Math.max(1, parseInt(page, 10)) : 1;
 
     const perPage = searchParams.get('per_page');
-    params.per_page = perPage ? Math.min(100, Math.max(1, parseInt(perPage, 10))) : 50;
+    if (perPage) {
+      params.per_page = Math.min(100, Math.max(1, parseInt(perPage, 10)));
+    }
 
     return params;
   }, [searchParams]);

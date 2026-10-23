@@ -5,6 +5,7 @@ import { Kunjungan, MasterItem, RiwayatPasienItem, RiwayatPasienResponse } from 
 import { kunjunganApi, kelompokTagihanApi, masterApi } from '@/api/endpoints';
 import { queryKeys } from '@/lib/query-keys';
 import { Badge } from '@/components/ui/Badge';
+import { SepBadge } from '@/components/ui/SepBadge';
 import { formatTanggalWaktu, formatRupiah } from '@/lib/format';
 import { useToast } from '@/components/ui/Toast';
 import { ApiError, ValidationError } from '@/api/client';
@@ -179,7 +180,7 @@ export const GabungTagihanDialog: React.FC<GabungTagihanDialogProps> = ({
     }
 
     // 2. SEP rawat inap
-    if (v.sep_efektif === 'rawat_inap' || v.sep_jenis === 'rawat_inap') {
+    if (v.sep_efektif === 'rawat_inap') {
       return {
         disabled: true,
         reason: 'Tidak dapat digabung: SEP rawat inap',
@@ -187,9 +188,9 @@ export const GabungTagihanDialog: React.FC<GabungTagihanDialogProps> = ({
     }
 
     // 3. No. SEP valid sama dengan kunjungan lain yang sudah dipilih
-    if (v.no_sep && (v.sep_efektif === 'valid' || v.sep_jenis === 'valid')) {
+    if (v.no_sep && v.sep_efektif === 'valid') {
       const otherSelectedWithSameSep = selectedVisits.find(
-        (sv) => sv.id !== v.id && sv.no_sep === v.no_sep && (sv.sep_efektif === 'valid' || sv.sep_jenis === 'valid')
+        (sv) => sv.id !== v.id && sv.no_sep === v.no_sep && sv.sep_efektif === 'valid'
       );
       if (otherSelectedWithSameSep) {
         return {
@@ -430,8 +431,9 @@ export const GabungTagihanDialog: React.FC<GabungTagihanDialogProps> = ({
                             <td className="py-2.5 px-3 text-ink">
                               {v.jenis_layanan || '—'}
                             </td>
-                            <td className="py-2.5 px-3 font-mono text-[11px] text-ink">
-                              {v.no_sep || '—'}
+                            <td className="py-2.5 px-3">
+                              <div className="font-mono text-[11px] text-ink">{v.no_sep || '—'}</div>
+                              <SepBadge kunjungan={v} showActions={false} className="mt-0.5" />
                             </td>
                             <td className="py-2.5 px-3 text-ink">
                               {v.tarif ? formatRupiah(v.tarif) : '—'}

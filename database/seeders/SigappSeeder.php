@@ -49,13 +49,13 @@ class SigappSeeder extends Seeder
 
         // 2. Potensi Pending Seeders
         $potensiList = [
-            ['nama' => 'Pre Operasi', 'kode' => null, 'prioritas' => 1, 'ada_gabung' => true, 'strategi_gabung' => 'latest_tindakan'],
-            ['nama' => 'Pre Kemoterapi', 'kode' => null, 'prioritas' => 1, 'ada_gabung' => true, 'strategi_gabung' => 'latest_tindakan'],
-            ['nama' => 'Laporan Tindakan', 'kode' => null, 'prioritas' => 2, 'ada_gabung' => false, 'strategi_gabung' => null],
-            ['nama' => 'Fragmentasi', 'kode' => 'fragmentasi', 'prioritas' => 3, 'ada_gabung' => true, 'strategi_gabung' => 'highest_tarif'],
-            ['nama' => 'Kunjungan Berulang', 'kode' => null, 'prioritas' => 4, 'ada_gabung' => true, 'strategi_gabung' => 'first_or_highest_tarif'],
-            ['nama' => 'Penunjang Tidak Lengkap', 'kode' => null, 'prioritas' => 5, 'ada_gabung' => false, 'strategi_gabung' => null],
-            ['nama' => 'Maladministrasi', 'kode' => null, 'prioritas' => 6, 'ada_gabung' => false, 'strategi_gabung' => null],
+            ['nama' => 'Pre Operasi', 'kode' => null, 'prioritas' => 1, 'ada_gabung' => true, 'strategi_gabung' => 'latest_tindakan', 'butuh_tanggal_rencana' => true, 'label_tanggal_rencana' => 'Tanggal rencana operasi'],
+            ['nama' => 'Pre Kemoterapi', 'kode' => null, 'prioritas' => 1, 'ada_gabung' => true, 'strategi_gabung' => 'latest_tindakan', 'butuh_tanggal_rencana' => true, 'label_tanggal_rencana' => 'Tanggal rencana kemoterapi'],
+            ['nama' => 'Laporan Tindakan', 'kode' => null, 'prioritas' => 2, 'ada_gabung' => false, 'strategi_gabung' => null, 'butuh_tanggal_rencana' => false, 'label_tanggal_rencana' => null],
+            ['nama' => 'Fragmentasi', 'kode' => 'fragmentasi', 'prioritas' => 3, 'ada_gabung' => true, 'strategi_gabung' => 'highest_tarif', 'butuh_tanggal_rencana' => true, 'label_tanggal_rencana' => 'Tanggal kunjungan terkait'],
+            ['nama' => 'Kunjungan Berulang', 'kode' => null, 'prioritas' => 4, 'ada_gabung' => true, 'strategi_gabung' => 'first_or_highest_tarif', 'butuh_tanggal_rencana' => true, 'label_tanggal_rencana' => 'Tanggal kontrol berikutnya'],
+            ['nama' => 'Penunjang Tidak Lengkap', 'kode' => null, 'prioritas' => 5, 'ada_gabung' => false, 'strategi_gabung' => null, 'butuh_tanggal_rencana' => false, 'label_tanggal_rencana' => null],
+            ['nama' => 'Maladministrasi', 'kode' => null, 'prioritas' => 6, 'ada_gabung' => false, 'strategi_gabung' => null, 'butuh_tanggal_rencana' => false, 'label_tanggal_rencana' => null],
         ];
 
         foreach ($potensiList as $item) {
@@ -66,6 +66,8 @@ class SigappSeeder extends Seeder
                     'prioritas' => $item['prioritas'],
                     'ada_gabung' => $item['ada_gabung'],
                     'strategi_gabung' => $item['strategi_gabung'],
+                    'butuh_tanggal_rencana' => $item['butuh_tanggal_rencana'],
+                    'label_tanggal_rencana' => $item['label_tanggal_rencana'],
                     'is_active' => true,
                 ]
             );

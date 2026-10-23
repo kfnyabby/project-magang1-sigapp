@@ -33,6 +33,8 @@ const masterFormSchema = z
     prioritas: z.number().int().min(1, 'Prioritas minimal 1').optional(),
     ada_gabung: z.boolean().optional(),
     strategi_gabung: z.string().optional().nullable(),
+    butuh_tanggal_rencana: z.boolean().optional(),
+    label_tanggal_rencana: z.string().optional().nullable(),
     potensi_pending_id: z.number().int().optional().nullable(),
     warna: z.string().optional().nullable(),
     is_active: z.boolean().optional(),
@@ -81,6 +83,8 @@ export const MasterItemDialog: React.FC<MasterItemDialogProps> = ({
       prioritas: 1,
       ada_gabung: false,
       strategi_gabung: '',
+      butuh_tanggal_rencana: false,
+      label_tanggal_rencana: '',
       potensi_pending_id: potensiList[0]?.id || undefined,
       warna: '',
       is_active: true,
@@ -88,6 +92,7 @@ export const MasterItemDialog: React.FC<MasterItemDialogProps> = ({
   });
 
   const watchAdaGabung = watch('ada_gabung');
+  const watchButuhTanggal = watch('butuh_tanggal_rencana');
 
   useEffect(() => {
     if (!isOpen) {
@@ -102,6 +107,8 @@ export const MasterItemDialog: React.FC<MasterItemDialogProps> = ({
         prioritas: itemToEdit.prioritas ?? 1,
         ada_gabung: Boolean(itemToEdit.ada_gabung),
         strategi_gabung: itemToEdit.strategi_gabung || '',
+        butuh_tanggal_rencana: Boolean(itemToEdit.butuh_tanggal_rencana),
+        label_tanggal_rencana: itemToEdit.label_tanggal_rencana || '',
         potensi_pending_id: itemToEdit.potensi_pending_id ?? (potensiList[0]?.id || undefined),
         warna: itemToEdit.warna || '',
         is_active: itemToEdit.is_active ?? true,
@@ -114,6 +121,8 @@ export const MasterItemDialog: React.FC<MasterItemDialogProps> = ({
         prioritas: 1,
         ada_gabung: false,
         strategi_gabung: '',
+        butuh_tanggal_rencana: false,
+        label_tanggal_rencana: '',
         potensi_pending_id: potensiList[0]?.id || undefined,
         warna: '',
         is_active: true,
@@ -127,6 +136,13 @@ export const MasterItemDialog: React.FC<MasterItemDialogProps> = ({
       setValue('strategi_gabung', '');
     }
   }, [watchAdaGabung, resource, setValue]);
+
+  // When butuh_tanggal_rencana is unticked, clear label_tanggal_rencana
+  useEffect(() => {
+    if (!watchButuhTanggal && resource === 'potensi-pending') {
+      setValue('label_tanggal_rencana', '');
+    }
+  }, [watchButuhTanggal, resource, setValue]);
 
   useDialogAccessibility({ isOpen, onClose });
 
@@ -154,6 +170,10 @@ export const MasterItemDialog: React.FC<MasterItemDialogProps> = ({
         payload.prioritas = Number(data.prioritas);
         payload.ada_gabung = Boolean(data.ada_gabung);
         payload.strategi_gabung = data.ada_gabung ? data.strategi_gabung : null;
+        payload.butuh_tanggal_rencana = Boolean(data.butuh_tanggal_rencana);
+        payload.label_tanggal_rencana = data.butuh_tanggal_rencana
+          ? data.label_tanggal_rencana?.trim() || null
+          : null;
       } else if (resource === 'sub-kategori') {
         if (!data.potensi_pending_id) {
           setError('potensi_pending_id', {
@@ -381,6 +401,41 @@ export const MasterItemDialog: React.FC<MasterItemDialogProps> = ({
                   </p>
                 )}
               </div>
+
+              {/* Pakai Tanggal Rencana */}
+              <div className="pt-2 border-t border-border">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    {...register('butuh_tanggal_rencana')}
+                    className="rounded border-border text-teal focus:ring-teal"
+                  />
+                  <span className="text-xs font-medium text-ink">
+                    Pakai tanggal rencana (<code className="text-[11px]">butuh_tanggal_rencana</code>)
+                  </span>
+                </label>
+              </div>
+
+              {watchButuhTanggal && (
+                <div>
+                  <label
+                    htmlFor="master-label-rencana"
+                    className="block text-xs font-medium text-ink mb-1"
+                  >
+                    Label tanggal rencana
+                  </label>
+                  <input
+                    id="master-label-rencana"
+                    type="text"
+                    {...register('label_tanggal_rencana')}
+                    placeholder="Mis. Tanggal rencana kemoterapi / kontrol"
+                    className="w-full px-3 py-2 text-xs border border-border rounded-control bg-white text-ink focus:outline-none focus:ring-1 focus:ring-teal"
+                  />
+                  <p className="text-[11px] text-ink-secondary mt-1">
+                    Label kolom tanggal yang akan ditampilkan di drawer edit kasus.
+                  </p>
+                </div>
+              )}
             </div>
           )}
 

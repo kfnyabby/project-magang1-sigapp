@@ -1,13 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { X, ShieldAlert, Loader2 } from 'lucide-react';
-import { Kunjungan } from '@/api/types';
+import { useQueryClient } from '@tanstack/react-query';
+import { Kunjungan, KunjunganListResponse, SepOverrideResponse } from '@/api/types';
 import { kunjunganApi } from '@/api/endpoints';
 import { useToast } from '@/components/ui/Toast';
 import { ApiError, ValidationError } from '@/api/client';
-
+import { queryKeys } from '@/lib/query-keys';
 import { useDialogAccessibility } from '@/lib/useDialogAccessibility';
 
 const sepOverrideSchema = z.object({
@@ -22,20 +23,13 @@ const sepOverrideSchema = z.object({
 
 type SepOverrideFormData = z.infer<typeof sepOverrideSchema>;
 
+export type SepOverrideUpdatedPayload = SepOverrideResponse;
+
 interface SepOverrideDialogProps {
   isOpen: boolean;
   onClose: () => void;
   kunjungan: Kunjungan | null;
-  onSuccess: (updated: {
-    sep_jenis: 'valid' | 'rawat_inap' | 'tidak_valid';
-    sep_override: {
-      status: string;
-      alasan: string;
-      oleh: string;
-      pada: string;
-    };
-    version: number;
-  }) => void;
+  onSuccess: (updated: SepOverrideUpdatedPayload) => void;
 }
 
 export const SepOverrideDialog: React.FC<SepOverrideDialogProps> = ({
@@ -44,8 +38,10 @@ export const SepOverrideDialog: React.FC<SepOverrideDialogProps> = ({
   kunjungan,
   onSuccess,
 }) => {
+  const queryClient = useQueryClient();
   const { addToast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
   const {
@@ -61,9 +57,24 @@ export const SepOverrideDialog: React.FC<SepOverrideDialogProps> = ({
     },
   });
 
+  useEffect(() => {
+    if (kunjungan) {
+      reset({
+        status:
+          kunjungan.sep_override?.status === 'rawat_inap_dikecualikan'
+            ? 'rawat_inap_dikecualikan'
+            : 'valid_manual',
+        alasan: kunjungan.sep_override?.alasan || '',
+      });
+      setServerError(null);
+    }
+  }, [kunjungan, reset]);
+
   useDialogAccessibility({ isOpen, onClose });
 
   if (!isOpen || !kunjungan) return null;
+
+  const isExistingOverride = Boolean(kunjungan.sep_override);
 
   const onSubmit = async (values: SepOverrideFormData) => {
     setIsSubmitting(true);
@@ -82,6 +93,48 @@ export const SepOverrideDialog: React.FC<SepOverrideDialogProps> = ({
         message: 'Status SEP berhasil ditandai oleh PIC.',
       });
 
+      // 1. Perbarui cache detail dengan SEMUA field dari respons
+      queryClient.setQueryData<Kunjungan>(
+        queryKeys.kunjungan.detail(kunjungan.id),
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            sep_jenis: res.sep_jenis,
+            sep_efektif: res.sep_efektif,
+            sep_ditandai: res.sep_ditandai,
+            sep_override: res.sep_override,
+            version: res.version,
+          };
+        }
+      );
+
+      // 2. Perbarui baris yang sama di SEMUA cache daftar kunjungan
+      queryClient.setQueriesData<KunjunganListResponse>(
+        { queryKey: ['kunjungan', 'list'] },
+        (old) => {
+          if (!old || !old.data) return old;
+          return {
+            ...old,
+            data: old.data.map((item) =>
+              item.id === kunjungan.id
+                ? {
+                    ...item,
+                    sep_jenis: res.sep_jenis,
+                    sep_efektif: res.sep_efektif,
+                    sep_ditandai: res.sep_ditandai,
+                    sep_override: res.sep_override,
+                    version: res.version,
+                  }
+                : item
+            ),
+          };
+        }
+      );
+
+      // 3. Invalidate untuk sinkronisasi di latar
+      queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
+
       reset();
       onSuccess(res);
       onClose();
@@ -98,6 +151,85 @@ export const SepOverrideDialog: React.FC<SepOverrideDialogProps> = ({
     }
   };
 
+  const handleCancelOverride = async () => {
+    if (!kunjungan) return;
+    setIsCancelling(true);
+    setServerError(null);
+
+    try {
+      const res = await kunjunganApi.removeSepOverride(kunjungan.id, kunjungan.version);
+      addToast({
+        type: 'success',
+        title: 'Override Dibatalkan',
+        message: 'Status override SEP berhasil dibatalkan.',
+      });
+
+      const effectiveSep = (res.sep_jenis ?? kunjungan.sep_jenis) as 'valid' | 'rawat_inap' | 'tidak_valid' | 'batal';
+      const cancelledPayload: SepOverrideResponse = {
+        id: kunjungan.id,
+        sep_jenis: effectiveSep,
+        sep_efektif: effectiveSep,
+        sep_ditandai: false,
+        sep_override: null,
+        version: res.version,
+      };
+
+      // 1. Perbarui cache detail
+      queryClient.setQueryData<Kunjungan>(
+        queryKeys.kunjungan.detail(kunjungan.id),
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            sep_jenis: cancelledPayload.sep_jenis,
+            sep_efektif: cancelledPayload.sep_efektif,
+            sep_ditandai: cancelledPayload.sep_ditandai,
+            sep_override: cancelledPayload.sep_override,
+            version: cancelledPayload.version,
+          };
+        }
+      );
+
+      // 2. Perbarui baris yang sama di SEMUA cache daftar kunjungan
+      queryClient.setQueriesData<KunjunganListResponse>(
+        { queryKey: ['kunjungan', 'list'] },
+        (old) => {
+          if (!old || !old.data) return old;
+          return {
+            ...old,
+            data: old.data.map((item) =>
+              item.id === kunjungan.id
+                ? {
+                    ...item,
+                    sep_jenis: cancelledPayload.sep_jenis,
+                    sep_efektif: cancelledPayload.sep_efektif,
+                    sep_ditandai: cancelledPayload.sep_ditandai,
+                    sep_override: cancelledPayload.sep_override,
+                    version: cancelledPayload.version,
+                  }
+                : item
+            ),
+          };
+        }
+      );
+
+      // 3. Invalidate untuk sinkronisasi di latar
+      queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
+
+      reset();
+      onSuccess(cancelledPayload);
+      onClose();
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setServerError(err.message);
+      } else {
+        setServerError('Terjadi kesalahan saat membatalkan override SEP.');
+      }
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-[1px] animate-in fade-in duration-150"
@@ -111,7 +243,9 @@ export const SepOverrideDialog: React.FC<SepOverrideDialogProps> = ({
           <div className="flex items-center gap-2 text-ink">
             <ShieldAlert className="w-5 h-5 text-teal" />
             <h3 id="override-dialog-title" className="text-sm font-bold text-ink">
-              Tandai Jenis SEP (Override PIC)
+              {isExistingOverride
+                ? 'Ubah / Batalkan Tandai SEP (Override PIC)'
+                : 'Tandai Jenis SEP (Override PIC)'}
             </h3>
           </div>
           <button
@@ -202,23 +336,39 @@ export const SepOverrideDialog: React.FC<SepOverrideDialogProps> = ({
           </div>
 
           {/* Actions */}
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="px-3.5 py-1.5 bg-white border border-border hover:bg-surface text-ink font-medium rounded-control transition-colors"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-teal hover:bg-teal-hover active:bg-teal text-white font-medium rounded-control shadow-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-            >
-              {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Simpan override
-            </button>
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-border">
+            {isExistingOverride ? (
+              <button
+                type="button"
+                disabled={isSubmitting || isCancelling}
+                onClick={handleCancelOverride}
+                className="text-bad hover:underline font-semibold text-xs disabled:opacity-50 inline-flex items-center gap-1"
+              >
+                {isCancelling && <Loader2 className="w-3 h-3 animate-spin" />}
+                Batalkan override
+              </button>
+            ) : (
+              <div />
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSubmitting || isCancelling}
+                className="px-3.5 py-1.5 bg-white border border-border hover:bg-surface text-ink font-medium rounded-control transition-colors"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting || isCancelling}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-teal hover:bg-teal-hover active:bg-teal text-white font-medium rounded-control shadow-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Simpan override
+              </button>
+            </div>
           </div>
         </form>
       </div>

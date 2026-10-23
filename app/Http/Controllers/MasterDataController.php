@@ -80,6 +80,8 @@ class MasterDataController extends Controller
             $rules['prioritas'] = ['required', 'integer', 'min:1'];
             $rules['ada_gabung'] = ['sometimes', 'boolean'];
             $rules['strategi_gabung'] = ['nullable', 'string', Rule::in(['first_or_highest_tarif', 'latest_tindakan', 'highest_tarif'])];
+            $rules['butuh_tanggal_rencana'] = ['sometimes', 'boolean'];
+            $rules['label_tanggal_rencana'] = ['nullable', 'string', 'max:255'];
         } elseif ($resource === 'sub-kategori') {
             $rules['potensi_pending_id'] = ['required', 'integer', 'exists:potensi_pending,id'];
         } elseif ($resource === 'status-kendala' || $resource === 'status-klaim') {
@@ -165,6 +167,8 @@ class MasterDataController extends Controller
             $rules['prioritas'] = ['sometimes', 'integer', 'min:1'];
             $rules['ada_gabung'] = ['sometimes', 'boolean'];
             $rules['strategi_gabung'] = ['nullable', 'string', Rule::in(['first_or_highest_tarif', 'latest_tindakan', 'highest_tarif'])];
+            $rules['butuh_tanggal_rencana'] = ['sometimes', 'boolean'];
+            $rules['label_tanggal_rencana'] = ['nullable', 'string', 'max:255'];
         } elseif ($resource === 'sub-kategori') {
             $rules['potensi_pending_id'] = ['sometimes', 'integer', 'exists:potensi_pending,id'];
         } elseif ($resource === 'status-kendala' || $resource === 'status-klaim') {

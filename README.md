@@ -100,8 +100,10 @@ Semua endpoint dilindungi oleh `auth:sanctum` dan middleware `EnsureUserIsActive
 | **PATCH** | `/api/master/{resource}/{id}` | Admin PIC | Perbarui data master (item sistem dilindungi dari perubahan nama/nonaktif) |
 | **POST** | `/api/imports/preview` | Login (Aktif) | Unggah file XLSX/CSV NUHA untuk pratinjau metriks dan anomali |
 | **POST** | `/api/imports` | Login (Aktif) | Konfirmasi penyimpanan data kunjungan hasil pratinjau |
-| **GET** | `/api/imports` | Login (Aktif) | Riwayat batch import berkas SIMRS |
-| **GET** | `/api/kunjungan` | Login (Aktif) | Daftar kunjungan dengan filter lengkap, optimasi Eager Loading, dan pagination |
+| **GET** | `/api/imports` | Login (Aktif) | Riwayat batch import berkas SIMRS (termasuk status aktif/dihapus dan rentang tanggal) |
+| **GET** | `/api/imports/{id}/dampak` | Admin PIC | Hitung dampak penghapusan batch import (jumlah kunjungan, data terisi, dan kelompok terdampak) |
+| **DELETE** | `/api/imports/{id}` | Admin PIC | Hapus data kunjungan milik file import tertentu dengan opsi penguraian kelompok tagihan |
+| **GET** | `/api/kunjungan` | Login (Aktif) | Daftar kunjungan dengan filter lengkap (termasuk `import_batch_id`), optimasi Eager Loading, dan pagination |
 | **GET** | `/api/kunjungan/{id}` | Login (Aktif) | Detail kunjungan pasien (termasuk status SEP efektif dan riwayat) |
 | **PATCH** | `/api/kunjungan/{id}` | Login (Aktif) | Update kolom operasional kunjungan (kendala, PIC, status, dll.) dengan *optimistic locking* (`version`) |
 | **GET** | `/api/kunjungan/{id}/riwayat-pasien` | Login (Aktif) | Riwayat kunjungan pasien berdasarkan Nomor RM |

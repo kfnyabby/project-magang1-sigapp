@@ -24,6 +24,11 @@ const DashboardPage = lazy(() =>
     default: m.DashboardPage,
   }))
 );
+const PemberitahuanPage = lazy(() =>
+  import('@/features/pemberitahuan/PemberitahuanPage').then((m) => ({
+    default: m.PemberitahuanPage,
+  }))
+);
 const MasterDataPage = lazy(() =>
   import('@/features/admin/MasterDataPage').then((m) => ({
     default: m.MasterDataPage,
@@ -69,6 +74,7 @@ export const AppRoutes: React.FC = () => {
             <Route path="/imports" element={<ImportPage />} />
             <Route path="/saran-fragmentasi" element={<SaranFragmentasiPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/pemberitahuan" element={<PemberitahuanPage />} />
 
             {/* Admin Protected Routes */}
             <Route element={<AdminRoute />}>

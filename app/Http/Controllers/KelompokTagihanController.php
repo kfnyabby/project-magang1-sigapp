@@ -178,11 +178,25 @@ class KelompokTagihanController extends Controller
     }
 
     /**
-     * Get details of a bill merging group.
+     * Get details of a bill merging group (enriched for all authenticated users).
      */
     public function show(int $id): JsonResponse
     {
-        $group = KelompokTagihan::with(['potensiPending', 'dibuatOleh:id,name', 'anggota.jenisLayanan'])->find($id);
+        $group = KelompokTagihan::with([
+            'potensiPending:id,nama,prioritas,strategi_gabung',
+            'dibuatOleh:id,name',
+            'anggota' => function ($q) {
+                $q->with([
+                    'jenisLayanan:id,nama',
+                    'statusKlaim:id,nama',
+                    'statusKlaimSebelumGabung:id,nama',
+                    'potensiPendingSebelumGabung:id,nama',
+                    'pic:id,name',
+                ])
+                ->orderBy('tgl_registrasi', 'asc')
+                ->orderBy('id', 'asc');
+            },
+        ])->find($id);
 
         if (! $group) {
             return response()->json([
@@ -190,20 +204,99 @@ class KelompokTagihanController extends Controller
             ], 404);
         }
 
-        $anggotaFormatted = $group->anggota->map(fn ($a) => [
+        $anggota = $group->anggota;
+        $earliest = $anggota->min('tgl_registrasi');
+        $latest = $anggota->max('tgl_registrasi');
+        $tanggalAwal = $earliest ? Carbon::parse($earliest)->format('Y-m-d') : null;
+        $tanggalAkhir = $latest ? Carbon::parse($latest)->format('Y-m-d') : null;
+
+        $strategi = $group->potensiPending ? $group->potensiPending->strategi_gabung : null;
+        $penjelasanStrategi = $this->getPenjelasanStrategi($strategi);
+
+        $anggotaFormatted = $anggota->map(fn ($a) => [
             'id' => $a->id,
             'peran_gabung' => $a->peran_gabung,
-        ]);
+            'tgl_registrasi' => $a->tgl_registrasi ? $a->tgl_registrasi->format('Y-m-d H:i') : null,
+            'no_rm' => $a->no_rm,
+            'nama_pasien' => $a->nama_pasien,
+            'jenis_layanan' => $a->jenisLayanan ? $a->jenisLayanan->nama : null,
+            'dpjp' => $a->dpjp,
+            'no_sep' => $a->no_sep,
+            'sep_efektif' => $a->sep_efektif,
+            'tarif' => $a->tarif !== null ? (float) $a->tarif : null,
+            'status_klaim' => $a->statusKlaim ? $a->statusKlaim->nama : null,
+            'status_klaim_sebelum' => $a->statusKlaimSebelumGabung ? $a->statusKlaimSebelumGabung->nama : null,
+            'potensi_pending_sebelum' => $a->potensiPendingSebelumGabung ? $a->potensiPendingSebelumGabung->nama : null,
+            'pic' => $a->pic ? [
+                'id' => $a->pic->id,
+                'name' => $a->pic->name,
+            ] : null,
+        ])->values();
 
-        return response()->json([
+        $auditLogs = AuditLog::with('user:id,name')
+            ->where('entitas', 'kelompok_tagihan')
+            ->where('entitas_id', $group->id)
+            ->orderBy('id', 'desc')
+            ->get();
+
+        $riwayatFormatted = $auditLogs->map(fn ($log) => [
+            'aksi' => $log->aksi,
+            'user' => $log->user ? $log->user->name : null,
+            'waktu' => $log->created_at ? $log->created_at->format('Y-m-d H:i:s') : null,
+        ])->values();
+
+        $kelompokData = [
             'id' => $group->id,
-            'potensi_pending' => $group->potensiPending ? $group->potensiPending->nama : null,
+            'potensi_pending' => $group->potensiPending ? [
+                'id' => $group->potensiPending->id,
+                'nama' => $group->potensiPending->nama,
+                'prioritas' => $group->potensiPending->prioritas,
+            ] : null,
+            'strategi_gabung' => $strategi,
+            'penjelasan_strategi' => $penjelasanStrategi,
             'kunjungan_utama_id' => $group->kunjungan_utama_id,
             'alasan_pemilihan_utama' => $group->alasan_pemilihan_utama,
             'catatan' => $group->catatan,
             'dibuat_oleh' => $group->dibuatOleh ? $group->dibuatOleh->name : null,
+            'created_at' => $group->created_at ? $group->created_at->format('Y-m-d H:i:s') : null,
+            'updated_at' => $group->updated_at ? $group->updated_at->format('Y-m-d H:i:s') : null,
+            'jumlah_anggota' => $anggota->count(),
+            'tanggal_awal' => $tanggalAwal,
+            'tanggal_akhir' => $tanggalAkhir,
+        ];
+
+        return response()->json([
+            'kelompok' => $kelompokData,
+            'id' => $group->id,
+            'potensi_pending' => $group->potensiPending ? $group->potensiPending->nama : null,
+            'potensi_pending_id' => $group->potensi_pending_id,
+            'strategi_gabung' => $strategi,
+            'penjelasan_strategi' => $penjelasanStrategi,
+            'kunjungan_utama_id' => $group->kunjungan_utama_id,
+            'alasan_pemilihan_utama' => $group->alasan_pemilihan_utama,
+            'catatan' => $group->catatan,
+            'dibuat_oleh' => $group->dibuatOleh ? $group->dibuatOleh->name : null,
+            'created_at' => $group->created_at ? $group->created_at->format('Y-m-d H:i:s') : null,
+            'updated_at' => $group->updated_at ? $group->updated_at->format('Y-m-d H:i:s') : null,
+            'jumlah_anggota' => $anggota->count(),
+            'tanggal_awal' => $tanggalAwal,
+            'tanggal_akhir' => $tanggalAkhir,
             'anggota' => $anggotaFormatted,
+            'riwayat' => $riwayatFormatted,
         ]);
+    }
+
+    /**
+     * Get human-readable Indonesian explanation for group merge strategy.
+     */
+    protected function getPenjelasanStrategi(?string $strategi): ?string
+    {
+        if (! $strategi) {
+            return null;
+        }
+
+        return config("sigapp.penjelasan_strategi.{$strategi}")
+            ?? 'Strategi penggabungan tagihan untuk kategori ini.';
     }
 
     /**
@@ -431,7 +524,7 @@ class KelompokTagihanController extends Controller
     /**
      * Dissolve group (delete group and un-merge member visits, restoring pre-merge status).
      */
-    public function destroy(Request $request, int $id): JsonResponse
+    public function destroy(Request $request, int $id, \App\Services\KelompokTagihanService $kelompokService): JsonResponse
     {
         $group = KelompokTagihan::find($id);
 
@@ -443,73 +536,8 @@ class KelompokTagihanController extends Controller
 
         $currentUser = $request->user();
 
-        DB::transaction(function () use ($group, $currentUser) {
-            $visits = Kunjungan::where('kelompok_id', $group->id)->lockForUpdate()->get();
-            $anggotaIds = $visits->pluck('id')->toArray();
-
-            foreach ($visits as $v) {
-                $oldV = [
-                    'kelompok_id' => $v->kelompok_id,
-                    'peran_gabung' => $v->peran_gabung,
-                    'status_klaim_id' => $v->status_klaim_id,
-                    'potensi_pending_id' => $v->potensi_pending_id,
-                    'sub_kategori_id' => $v->sub_kategori_id,
-                    'version' => $v->version,
-                ];
-
-                $wasDigabung = ($v->peran_gabung === 'digabung');
-
-                $v->kelompok_id = null;
-                $v->peran_gabung = null;
-
-                // status_klaim_id dipulihkan HANYA untuk anggota berperan 'digabung';
-                // kunjungan 'utama' mempertahankan status_klaim_id saat ini
-                if ($wasDigabung && ! is_null($v->status_klaim_sebelum_gabung_id)) {
-                    $v->status_klaim_id = $v->status_klaim_sebelum_gabung_id;
-                }
-
-                // potensi_pending_id dan sub_kategori_id dipulihkan hanya bila nilainya masih sama dengan kategori kelompok
-                if ((int) $v->potensi_pending_id === (int) $group->potensi_pending_id) {
-                    $v->potensi_pending_id = $v->potensi_pending_sebelum_gabung_id;
-                    $v->sub_kategori_id = $v->sub_kategori_sebelum_gabung_id;
-                }
-
-                $v->status_klaim_sebelum_gabung_id = null;
-                $v->potensi_pending_sebelum_gabung_id = null;
-                $v->sub_kategori_sebelum_gabung_id = null;
-                $v->version = $v->version + 1;
-                $v->save();
-
-                AuditLog::create([
-                    'user_id' => $currentUser->id,
-                    'entitas' => 'kunjungan',
-                    'entitas_id' => $v->id,
-                    'aksi' => 'urai_kelompok',
-                    'nilai_lama' => $oldV,
-                    'nilai_baru' => [
-                        'kelompok_id' => null,
-                        'peran_gabung' => null,
-                        'status_klaim_id' => $v->status_klaim_id,
-                        'potensi_pending_id' => $v->potensi_pending_id,
-                        'sub_kategori_id' => $v->sub_kategori_id,
-                        'version' => $v->version,
-                    ],
-                ]);
-            }
-
-            AuditLog::create([
-                'user_id' => $currentUser->id,
-                'entitas' => 'kelompok_tagihan',
-                'entitas_id' => $group->id,
-                'aksi' => 'dissolve',
-                'nilai_lama' => [
-                    'id' => $group->id,
-                    'anggota_ids' => $anggotaIds,
-                ],
-                'nilai_baru' => null,
-            ]);
-
-            $group->delete();
+        DB::transaction(function () use ($group, $currentUser, $kelompokService) {
+            $kelompokService->dissolve($group, $currentUser);
         });
 
         return response()->json([
@@ -714,6 +742,7 @@ class KelompokTagihanController extends Controller
             'jenis_layanan' => 0,
             'sep_sama' => 0,
             'rawat_inap' => 0,
+            'batal' => 0,
             'sudah_tergabung' => 0,
         ];
 
@@ -744,6 +773,10 @@ class KelompokTagihanController extends Controller
                     }
                     if ($v->sep_efektif === 'rawat_inap') {
                         $dikecualikan['rawat_inap']++;
+                        continue;
+                    }
+                    if ($v->sep_efektif === 'batal') {
+                        $dikecualikan['batal']++;
                         continue;
                     }
                     if (! is_null($v->kelompok_id)) {

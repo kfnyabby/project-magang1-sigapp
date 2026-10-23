@@ -46,6 +46,12 @@ export const KunjunganFilterBar: React.FC<KunjunganFilterBarProps> = ({
     staleTime: 10 * 60 * 1000,
   });
 
+  const { data: statusKendalaList = [] } = useQuery({
+    queryKey: queryKeys.master.resource('status-kendala'),
+    queryFn: () => masterApi.list('status-kendala'),
+    staleTime: 10 * 60 * 1000,
+  });
+
   const { data: picList = [] } = useQuery({
     queryKey: queryKeys.master.usersOptions,
     queryFn: masterApi.userOptions,
@@ -71,6 +77,9 @@ export const KunjunganFilterBar: React.FC<KunjunganFilterBarProps> = ({
     Boolean(filters.status_kendala_id) ||
     Boolean(filters.pic_id) ||
     Boolean(filters.sep_jenis) ||
+    Boolean(filters.sep_bersama) ||
+    Boolean(filters.import_batch_id) ||
+    Boolean(filters.per_page) ||
     Boolean(filters.belum_diisi) ||
     Boolean(filters.peran_gabung) ||
     Boolean(filters.kelompok_id) ||
@@ -168,6 +177,21 @@ export const KunjunganFilterBar: React.FC<KunjunganFilterBarProps> = ({
           ))}
         </select>
 
+        {/* Status Kendala */}
+        <select
+          aria-label="Filter Status Kendala"
+          value={filters.status_kendala_id || ''}
+          onChange={(e) => updateFilters({ status_kendala_id: e.target.value })}
+          className="bg-white border border-border rounded-control px-3 py-1.5 shadow-sm text-xs text-ink focus:outline-none focus:ring-1 focus:ring-teal cursor-pointer"
+        >
+          <option value="">Status kendala ▾</option>
+          {statusKendalaList.map((sk) => (
+            <option key={sk.id} value={sk.id}>
+              {sk.nama}
+            </option>
+          ))}
+        </select>
+
         {/* PIC */}
         <select
           aria-label="Filter PIC"
@@ -194,6 +218,31 @@ export const KunjunganFilterBar: React.FC<KunjunganFilterBarProps> = ({
           <option value="valid">Valid</option>
           <option value="rawat_inap">Rawat Inap</option>
           <option value="tidak_valid">Tidak Valid</option>
+          <option value="batal">Batal</option>
+        </select>
+
+        {/* Kontrol SEP Bersama */}
+        <select
+          aria-label="Filter SEP Bersama"
+          value={filters.sep_bersama ?? ''}
+          onChange={(e) => updateFilters({ sep_bersama: e.target.value || undefined })}
+          className="bg-white border border-border rounded-control px-3 py-1.5 shadow-sm text-xs text-ink focus:outline-none focus:ring-1 focus:ring-teal cursor-pointer"
+        >
+          <option value="">SEP bersama: Semua</option>
+          <option value="true">SEP bersama: Ya</option>
+          <option value="false">SEP bersama: Tidak</option>
+        </select>
+
+        {/* Pemilih Per Page */}
+        <select
+          aria-label="Filter Per Halaman"
+          value={filters.per_page || 50}
+          onChange={(e) => updateFilters({ per_page: Number(e.target.value) })}
+          className="bg-white border border-border rounded-control px-3 py-1.5 shadow-sm text-xs text-ink focus:outline-none focus:ring-1 focus:ring-teal cursor-pointer"
+        >
+          <option value="25">25 / halaman</option>
+          <option value="50">50 / halaman</option>
+          <option value="100">100 / halaman</option>
         </select>
 
         {/* Kotak Pencarian */}
@@ -225,8 +274,8 @@ export const KunjunganFilterBar: React.FC<KunjunganFilterBarProps> = ({
         </div>
       </div>
 
-      {/* Baris 2: Toggle Belum Diisi & Reset Filter */}
-      <div className="flex items-center gap-2">
+      {/* Baris 2: Toggle Belum Diisi, Lencana Import, & Reset Filter */}
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => {
@@ -241,6 +290,20 @@ export const KunjunganFilterBar: React.FC<KunjunganFilterBarProps> = ({
         >
           Belum diisi
         </button>
+
+        {filters.import_batch_id && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-surface-tableHeader border border-border text-ink rounded-control text-xs font-medium shadow-sm">
+            <span>File import #{filters.import_batch_id}</span>
+            <button
+              type="button"
+              aria-label={`Hapus filter file import #${filters.import_batch_id}`}
+              onClick={() => updateFilters({ import_batch_id: undefined })}
+              className="text-ink-secondary hover:text-ink focus:outline-none p-0.5 rounded transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </span>
+        )}
 
         {hasActiveFilters && (
           <button

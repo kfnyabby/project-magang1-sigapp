@@ -8,6 +8,7 @@ use App\Http\Controllers\ImportController;
 use App\Http\Controllers\KelompokTagihanController;
 use App\Http\Controllers\KunjunganController;
 use App\Http\Controllers\MasterDataController;
+use App\Http\Controllers\PemberitahuanController;
 use App\Http\Controllers\UserController;
 use App\Http\Middleware\EnsureAdminPic;
 use App\Http\Middleware\EnsureUserIsActive;
@@ -41,6 +42,8 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
     // NUHA Import
     Route::prefix('imports')->group(function () {
         Route::post('preview', [ImportController::class, 'preview']);
+        Route::get('preview/{token}/baris', [ImportController::class, 'previewBaris']);
+        Route::post('batch', [ImportController::class, 'batch']);
         Route::post('/', [ImportController::class, 'confirm']);
         Route::get('/', [ImportController::class, 'history']);
     });
@@ -66,6 +69,13 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
 
     // Phase 2: Saran Fragmentasi
     Route::get('saran-fragmentasi', [KelompokTagihanController::class, 'saranFragmentasi']);
+
+    // Pemberitahuan Rencana
+    Route::prefix('pemberitahuan')->group(function () {
+        Route::get('ringkasan', [PemberitahuanController::class, 'ringkasan']);
+        Route::get('/', [PemberitahuanController::class, 'index']);
+        Route::patch('{id}', [PemberitahuanController::class, 'update'])->whereNumber('id');
+    });
 
     // Dashboard
     Route::prefix('dashboard')->group(function () {
@@ -97,6 +107,12 @@ Route::middleware(['auth:sanctum', EnsureUserIsActive::class])->group(function (
         Route::prefix('kunjungan')->group(function () {
             Route::post('bulk-delete', [KunjunganController::class, 'bulkDestroy']);
             Route::delete('semua', [KunjunganController::class, 'destroyAll']);
+        });
+
+        // Import Admin Actions (Dampak & Hapus Import)
+        Route::prefix('imports')->group(function () {
+            Route::get('{id}/dampak', [ImportController::class, 'dampak'])->whereNumber('id');
+            Route::delete('{id}', [ImportController::class, 'destroy'])->whereNumber('id');
         });
     });
 });

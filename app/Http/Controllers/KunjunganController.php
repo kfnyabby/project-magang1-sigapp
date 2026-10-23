@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Resources\KunjunganResource;
 use App\Models\AuditLog;
 use App\Models\Kunjungan;
+use App\Models\PotensiPending;
 use App\Models\SubKategori;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -27,6 +28,9 @@ class KunjunganController extends Controller
             'pic:id,name,no_whatsapp',
             'sepOverrideOleh:id,name',
         ])
+            ->withCount(['pemberitahuanRencana as pemberitahuan_baru_count' => function ($q) {
+                $q->where('status', 'baru');
+            }])
             ->withSepBersamaCount()
             ->filter($request);
 
@@ -60,6 +64,9 @@ class KunjunganController extends Controller
             'kelompokTagihan.potensiPending:id,nama,strategi_gabung',
             'kelompokTagihan.anggota',
         ])
+            ->withCount(['pemberitahuanRencana as pemberitahuan_baru_count' => function ($q) {
+                $q->where('status', 'baru');
+            }])
             ->withSepBersamaCount()
             ->find($id);
 
@@ -132,6 +139,7 @@ class KunjunganController extends Controller
             'sub_kategori_id' => ['nullable', 'integer'],
             'pic_id' => ['nullable', 'exists:users,id'],
             'tarif' => ['nullable', 'numeric', 'min:0'],
+            'tanggal_rencana' => ['nullable', 'date_format:Y-m-d'],
             'version' => ['required', 'integer'],
         ];
 
@@ -163,6 +171,7 @@ class KunjunganController extends Controller
             'status_klaim_id.exists' => 'Status klaim tidak valid atau nonaktif.',
             'potensi_pending_id.exists' => 'Potensi pending tidak valid atau nonaktif.',
             'status_kendala_id.exists' => 'Status kendala tidak valid atau nonaktif.',
+            'tanggal_rencana.date_format' => 'Format tanggal rencana harus Y-m-d.',
         ];
 
         $validated = $request->validate($rules, $messages);
@@ -171,6 +180,30 @@ class KunjunganController extends Controller
         $effectivePotensiId = $request->has('potensi_pending_id')
             ? $request->input('potensi_pending_id')
             : $kunjungan->potensi_pending_id;
+
+        $effectivePotensi = $effectivePotensiId ? PotensiPending::find($effectivePotensiId) : null;
+        $butuhTanggalRencana = $effectivePotensi && (bool) $effectivePotensi->butuh_tanggal_rencana;
+
+        if ($request->has('tanggal_rencana') && $request->input('tanggal_rencana') !== null) {
+            if (! $butuhTanggalRencana) {
+                return response()->json([
+                    'message' => 'Kategori ini tidak memakai tanggal rencana',
+                    'errors' => [
+                        'tanggal_rencana' => ['Kategori ini tidak memakai tanggal rencana'],
+                    ],
+                ], 422);
+            }
+
+            $tglRegistrasi = $kunjungan->tgl_registrasi ? $kunjungan->tgl_registrasi->format('Y-m-d') : null;
+            if ($tglRegistrasi && $request->input('tanggal_rencana') < $tglRegistrasi) {
+                return response()->json([
+                    'message' => 'Tanggal rencana tidak boleh sebelum tanggal registrasi.',
+                    'errors' => [
+                        'tanggal_rencana' => ['Tanggal rencana tidak boleh sebelum tanggal registrasi.'],
+                    ],
+                ], 422);
+            }
+        }
 
         if ($request->has('sub_kategori_id') && $request->input('sub_kategori_id') !== null) {
             $subId = (int) $request->input('sub_kategori_id');
@@ -210,6 +243,7 @@ class KunjunganController extends Controller
             'status_klaim_id' => $kunjungan->status_klaim_id,
             'pic_id' => $kunjungan->pic_id,
             'tarif' => $kunjungan->tarif,
+            'tanggal_rencana' => $kunjungan->tanggal_rencana ? \Carbon\Carbon::parse($kunjungan->tanggal_rencana)->format('Y-m-d') : null,
             'version' => $kunjungan->version,
         ];
 
@@ -241,6 +275,13 @@ class KunjunganController extends Controller
             $updateData['sub_kategori_id'] = $request->input('sub_kategori_id');
         }
 
+        // Tanggal rencana: bila kategori berubah ke yang tidak memakai tanggal rencana, kosongkan
+        if ($request->has('tanggal_rencana')) {
+            $updateData['tanggal_rencana'] = $request->input('tanggal_rencana');
+        } elseif ($potensiChanged && ! $butuhTanggalRencana) {
+            $updateData['tanggal_rencana'] = null;
+        }
+
         $updateData['pic_id'] = $validated['pic_id'] ?? $kunjungan->pic_id ?? $request->user()->id;
         $updateData['version'] = DB::raw('version + 1');
         $updateData['updated_at'] = now();
@@ -270,9 +311,15 @@ class KunjunganController extends Controller
                 'status_klaim_id' => $kunjungan->status_klaim_id,
                 'pic_id' => $kunjungan->pic_id,
                 'tarif' => $kunjungan->tarif,
+                'tanggal_rencana' => $kunjungan->tanggal_rencana ? \Carbon\Carbon::parse($kunjungan->tanggal_rencana)->format('Y-m-d') : null,
                 'version' => $kunjungan->version,
             ],
         ]);
+
+        // Pencocokan pemberitahuan rencana saat tanggal_rencana diisi, diubah, atau dikosongkan
+        $matcher = app(\App\Services\RencanaMatcher::class);
+        $jumlahBaru = $matcher->matchKunjungan($kunjungan);
+        $kunjungan->pemberitahuan_baru = $jumlahBaru;
 
         $kunjungan->load([
             'jenisLayanan:id,nama,exclude_fragmentasi',
@@ -368,6 +415,8 @@ class KunjunganController extends Controller
         return response()->json([
             'id' => $kunjungan->id,
             'sep_jenis' => $kunjungan->sep_jenis,
+            'sep_efektif' => $kunjungan->sep_efektif,
+            'sep_ditandai' => true,
             'sep_override' => [
                 'status' => $kunjungan->sep_override_status,
                 'alasan' => $kunjungan->sep_override_alasan,
@@ -436,7 +485,11 @@ class KunjunganController extends Controller
 
         return response()->json([
             'id' => $kunjungan->id,
+            'sep_jenis' => $kunjungan->sep_jenis,
+            'sep_efektif' => $kunjungan->sep_efektif,
+            'sep_ditandai' => false,
             'sep_override' => null,
+            'version' => $kunjungan->version,
         ], 200);
     }
 
@@ -624,6 +677,10 @@ class KunjunganController extends Controller
                 ]);
             }
 
+            \App\Models\PemberitahuanRencana::whereIn('kunjungan_rencana_id', $ids)
+                ->orWhereIn('kunjungan_cocok_id', $ids)
+                ->delete();
+
             return Kunjungan::whereIn('id', $ids)->delete();
         });
 
@@ -670,6 +727,9 @@ class KunjunganController extends Controller
 
             // Hapus seluruh kelompok tagihan
             \App\Models\KelompokTagihan::query()->delete();
+
+            // Hapus seluruh pemberitahuan rencana
+            \App\Models\PemberitahuanRencana::query()->delete();
 
             // Hapus seluruh kunjungan
             Kunjungan::query()->delete();

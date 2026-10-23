@@ -11,6 +11,7 @@ import { kunjunganApi } from '@/api/endpoints';
 import { queryKeys } from '@/lib/query-keys';
 import { Kunjungan } from '@/api/types';
 import { Badge } from '@/components/ui/Badge';
+import { SepBadge } from '@/components/ui/SepBadge';
 import { formatTanggalWaktu } from '@/lib/format';
 import { useToast } from '@/components/ui/Toast';
 import { useKunjunganFilters } from './useKunjunganFilters';
@@ -22,7 +23,7 @@ import { DetailKelompokDialog } from './DetailKelompokDialog';
 import { HapusKasusDialog } from './HapusKasusDialog';
 import { HapusTerpilihDialog } from './HapusTerpilihDialog';
 import { HapusSemuaDialog } from './HapusSemuaDialog';
-import { AlertCircle, Download, FileUp, RefreshCw, MessageCircle, Trash2 } from 'lucide-react';
+import { AlertCircle, Download, FileUp, RefreshCw, MessageCircle, Trash2, Calendar } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ValidationError } from '@/api/client';
 import { useAuth } from '@/context/AuthContext';
@@ -40,6 +41,8 @@ export const TabelKasusPage: React.FC = () => {
   const [overrideKunjungan, setOverrideKunjungan] = useState<Kunjungan | null>(null);
   const [isOverrideModalOpen, setIsOverrideModalOpen] = useState<boolean>(false);
   const [mergeKunjungan, setMergeKunjungan] = useState<Kunjungan | null>(null);
+  const [mergeInitialIds, setMergeInitialIds] = useState<number[] | undefined>(undefined);
+  const [mergeInitialKategoriId, setMergeInitialKategoriId] = useState<number | undefined>(undefined);
   const [isMergeModalOpen, setIsMergeModalOpen] = useState<boolean>(false);
   const [detailKelompokId, setDetailKelompokId] = useState<number | null>(null);
   const [isDetailKelompokOpen, setIsDetailKelompokOpen] = useState<boolean>(false);
@@ -210,41 +213,13 @@ export const TabelKasusPage: React.FC = () => {
       header: 'SEP',
       cell: ({ row }) => {
         const k = row.original;
-        const isBersama = k.sep_bersama?.jumlah_kunjungan > 1;
-
-        let badgeVariant: 'ok' | 'inap' | 'bad' = 'bad';
-        let badgeLabel = 'Tidak valid';
-
-        if (k.sep_jenis === 'valid') {
-          badgeVariant = 'ok';
-          badgeLabel = 'Valid';
-        } else if (k.sep_jenis === 'rawat_inap') {
-          badgeVariant = 'inap';
-          badgeLabel = 'Rawat inap';
-        }
-
         return (
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant={badgeVariant}>{badgeLabel}</Badge>
-              {isBersama && (
-                <Badge variant="blue">
-                  SEP bersama ({k.sep_bersama.jumlah_kunjungan})
-                </Badge>
-              )}
-            </div>
-            {k.sep_jenis === 'tidak_valid' && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleOpenOverride(k);
-                }}
-                className="text-teal hover:text-teal-hover text-[11px] font-semibold hover:underline block"
-              >
-                Tandai
-              </button>
-            )}
+          <div onClick={(e) => e.stopPropagation()}>
+            <SepBadge
+              kunjungan={k}
+              onTandai={() => handleOpenOverride(k)}
+              onUbahBatalkan={() => handleOpenOverride(k)}
+            />
           </div>
         );
       },
@@ -303,6 +278,23 @@ export const TabelKasusPage: React.FC = () => {
                 >
                   Digabung ke kelompok #{k.kelompok_id}
                 </button>
+              </div>
+            )}
+            {k.tanggal_rencana && (
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-teal/10 text-teal border border-teal/20">
+                  <Calendar className="w-2.5 h-2.5" />
+                  <span>Rencana {formatTanggalWaktu(k.tanggal_rencana, false)}</span>
+                </span>
+                {Boolean(k.pemberitahuan_baru && k.pemberitahuan_baru > 0) && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-warning/20 text-[#7A4A04] border border-warning/40 animate-pulse"
+                    title="Ada kunjungan cocok yang baru terdeteksi"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#7A4A04]" />
+                    <span>Ada kecocokan</span>
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -662,8 +654,14 @@ export const TabelKasusPage: React.FC = () => {
           setSelectedKunjunganId(null);
         }}
         kunjunganId={selectedKunjunganId}
-        onOpenMerge={(k) => {
+        onOpenMerge={(k, cocokVisitId, initialKategoriId) => {
           setMergeKunjungan(k);
+          if (cocokVisitId) {
+            setMergeInitialIds([k.id, cocokVisitId]);
+          } else {
+            setMergeInitialIds([k.id]);
+          }
+          setMergeInitialKategoriId(initialKategoriId ?? k.potensi_pending?.id);
           setIsMergeModalOpen(true);
         }}
         onOpenDetailKelompok={(id) => {
@@ -691,8 +689,12 @@ export const TabelKasusPage: React.FC = () => {
         onClose={() => {
           setIsMergeModalOpen(false);
           setMergeKunjungan(null);
+          setMergeInitialIds(undefined);
+          setMergeInitialKategoriId(undefined);
         }}
         kunjungan={mergeKunjungan}
+        initialSelectedIds={mergeInitialIds}
+        initialKategoriId={mergeInitialKategoriId}
         onSuccess={() => {
           queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
         }}
@@ -711,6 +713,12 @@ export const TabelKasusPage: React.FC = () => {
         }}
         onUpdated={() => {
           queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
+        }}
+        onSelectKasus={(kunjunganId) => {
+          setIsDetailKelompokOpen(false);
+          setDetailKelompokId(null);
+          setSelectedKunjunganId(kunjunganId);
+          setIsDrawerOpen(true);
         }}
       />
 

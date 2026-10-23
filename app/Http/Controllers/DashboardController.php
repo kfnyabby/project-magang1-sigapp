@@ -64,6 +64,7 @@ class DashboardController extends Controller
             'valid' => (int) ($sepCounts['valid'] ?? 0),
             'rawat_inap' => (int) ($sepCounts['rawat_inap'] ?? 0),
             'tidak_valid' => (int) ($sepCounts['tidak_valid'] ?? 0),
+            'batal' => (int) ($sepCounts['batal'] ?? 0),
         ];
 
         // 3. Breakdown per_potensi_pending
