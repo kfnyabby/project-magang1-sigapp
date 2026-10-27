@@ -686,3 +686,409 @@ describe('ImportPage Flow - TAHAP F10', () => {
     expect(screen.queryByText('Hapus Data File Ini')).not.toBeInTheDocument();
   });
 });
+
+describe('ImportPage - TAHAP F15: PIC Selection per File', () => {
+  const mockUserOptions = [
+    { id: 1, name: 'Rima', username: 'rima', role: 'admin_pic' },
+    { id: 2, name: 'Yuni', username: 'yuni', role: 'pic' },
+    { id: 3, name: 'Budi', username: 'budi', role: 'pic' },
+  ];
+
+  beforeEach(() => {
+    sessionStorage.clear();
+
+    server.use(
+      http.get('*/users/options', () => {
+        return HttpResponse.json({
+          data: mockUserOptions,
+        });
+      }),
+      http.get('*/imports', () => {
+        return HttpResponse.json({
+          data: [
+            {
+              id: 101,
+              nama_file: 'RJ_OKTOBER_UJI.xlsx',
+              jenis_sumber: 'rawat_jalan',
+              tanggal_awal: '2026-10-01',
+              tanggal_akhir: '2026-10-06',
+              jumlah_baru: 25,
+              jumlah_dilewati: 2,
+              status: 'aktif',
+              pic: { id: 2, name: 'Yuni' },
+              diimport_oleh: 'Rima',
+              created_at: '2026-10-25 10:00:00',
+            },
+          ],
+        });
+      }),
+      http.get('*/imports/preview/:token/baris', () => {
+        return HttpResponse.json({
+          data: mockBarisList,
+          meta: {
+            current_page: 1,
+            per_page: 50,
+            total: mockBarisList.length,
+            last_page: 1,
+          },
+        });
+      })
+    );
+  });
+
+  it('role admin_pic menampilkan select PIC untuk data file ini, role pic menampilkan teks hanya-baca', async () => {
+    server.use(
+      http.post('*/imports/preview', () => HttpResponse.json(mockPreviewResponseRJ))
+    );
+
+    // 1. Tes role admin_pic
+    const { unmount } = renderImportPage('admin_pic');
+    const inputAdmin = document.getElementById('file-upload') as HTMLInputElement;
+    const file1 = new File(['dummy'], 'RAWAT_JALAN.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(inputAdmin, { target: { files: [file1] } });
+
+    expect(await screen.findByText('2 · Pratinjau')).toBeInTheDocument();
+    const picSelect = await screen.findByLabelText(/PIC untuk data file ini/i);
+    expect(picSelect).toBeInTheDocument();
+    expect(picSelect).toHaveValue('1'); // Default = user login (Rima id: 1)
+    expect(screen.getByRole('option', { name: 'Yuni' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Budi' })).toBeInTheDocument();
+    unmount();
+
+    // 2. Tes role pic biasa
+    renderImportPage('pic');
+    const inputPic = document.getElementById('file-upload') as HTMLInputElement;
+    const file2 = new File(['dummy'], 'RAWAT_JALAN.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(inputPic, { target: { files: [file2] } });
+
+    expect(await screen.findByText('2 · Pratinjau')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/PIC untuk data file ini/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/PIC:\s*Rima/i)).toBeInTheDocument();
+  });
+
+  it('pilihan PIC per tab tersimpan di state dan pratinjau ulang mereset pilihan ke default', async () => {
+    let previewCall = 0;
+    server.use(
+      http.post('*/imports/preview', () => {
+        previewCall++;
+        if (previewCall % 2 === 0) {
+          return HttpResponse.json(mockPreviewResponseIGD);
+        }
+        return HttpResponse.json(mockPreviewResponseRJ);
+      })
+    );
+
+    renderImportPage('admin_pic');
+
+    const input = document.getElementById('file-upload') as HTMLInputElement;
+    const fileRJ = new File(['rj'], 'RAWAT_JALAN.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const fileIGD = new File(['igd'], 'DATA_IGD.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(input, { target: { files: [fileRJ, fileIGD] } });
+
+    expect(await screen.findByText('2 · Pratinjau')).toBeInTheDocument();
+
+    // Tab 1 (Rawat Jalan) aktif: ubah PIC ke Yuni (id: 2)
+    const selectTab1 = await screen.findByLabelText(/PIC untuk data file ini/i);
+    expect(selectTab1).toHaveValue('1');
+    await userEvent.selectOptions(selectTab1, '2');
+    expect(selectTab1).toHaveValue('2');
+
+    // Pindah ke Tab 2 (IGD)
+    const tabIGD = screen.getByText(/IGD \(120 baris\)/i);
+    await userEvent.click(tabIGD);
+
+    // Tab 2 harusnya default Rima (id: 1)
+    const selectTab2 = await screen.findByLabelText(/PIC untuk data file ini/i);
+    expect(selectTab2).toHaveValue('1');
+
+    // Ubah Tab 2 ke Budi (id: 3)
+    await userEvent.selectOptions(selectTab2, '3');
+    expect(selectTab2).toHaveValue('3');
+
+    // Pindah kembali ke Tab 1 (Rawat Jalan)
+    const tabRJ = screen.getByText(/Rawat Jalan \(670 baris\)/i);
+    await userEvent.click(tabRJ);
+
+    // Tab 1 tetap Yuni (id: 2)
+    const selectTab1Again = await screen.findByLabelText(/PIC untuk data file ini/i);
+    expect(selectTab1Again).toHaveValue('2');
+
+    // Reset pratinjau ulang (klik Ganti file)
+    const resetBtn = screen.getByRole('button', { name: /Ganti file/i });
+    await userEvent.click(resetBtn);
+
+    // Upload ulang: pilihan harus reset ke default
+    const fileRJReload = new File(['rj-reload'], 'RAWAT_JALAN_RELOAD.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const inputReload = document.getElementById('file-upload') as HTMLInputElement;
+    fireEvent.change(inputReload, { target: { files: [fileRJReload] } });
+    const selectReset = await screen.findByLabelText(/PIC untuk data file ini/i);
+    expect(selectReset).toHaveValue('1');
+  });
+
+  it('tombol "Terapkan ke semua file" menyalin PIC tab aktif ke semua tab', async () => {
+    let previewCall = 0;
+    server.use(
+      http.post('*/imports/preview', () => {
+        previewCall++;
+        if (previewCall === 2) {
+          return HttpResponse.json(mockPreviewResponseIGD);
+        }
+        return HttpResponse.json(mockPreviewResponseRJ);
+      })
+    );
+
+    renderImportPage('admin_pic');
+
+    const input = document.getElementById('file-upload') as HTMLInputElement;
+    const fileRJ = new File(['rj'], 'RAWAT_JALAN.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const fileIGD = new File(['igd'], 'DATA_IGD.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(input, { target: { files: [fileRJ, fileIGD] } });
+
+    expect(await screen.findByText('2 · Pratinjau')).toBeInTheDocument();
+
+    // Tab 1 aktif: pilih Yuni (id: 2)
+    const selectTab1 = await screen.findByLabelText(/PIC untuk data file ini/i);
+    await userEvent.selectOptions(selectTab1, '2');
+
+    // Klik tombol "Terapkan ke semua file"
+    const applyAllBtn = screen.getByRole('button', { name: /Terapkan ke semua file/i });
+    await userEvent.click(applyAllBtn);
+
+    // Pindah ke Tab 2 (IGD)
+    const tabIGD = screen.getByText(/IGD \(120 baris\)/i);
+    await userEvent.click(tabIGD);
+
+    // Tab 2 sekarang juga harus bernilai 2 (Yuni)
+    const selectTab2 = await screen.findByLabelText(/PIC untuk data file ini/i);
+    expect(selectTab2).toHaveValue('2');
+  });
+
+  it('menampilkan ringkasan singkat "{Jenis} -> {PIC}" dan mengirim pic_id serta pic_per_token yang berbeda', async () => {
+    let receivedPayload: {
+      preview_tokens?: string[];
+      pic_id?: number;
+      pic_per_token?: Record<string, number>;
+    } = {};
+
+    let previewCall = 0;
+    server.use(
+      http.post('*/imports/preview', () => {
+        previewCall++;
+        if (previewCall === 2) {
+          return HttpResponse.json(mockPreviewResponseIGD);
+        }
+        return HttpResponse.json(mockPreviewResponseRJ);
+      }),
+      http.post('*/imports/batch', async ({ request }) => {
+        receivedPayload = (await request.json()) as typeof receivedPayload;
+        return HttpResponse.json({
+          data: [
+            {
+              import_id: 201,
+              nama_file: 'RAWAT_JALAN.xlsx',
+              jenis_sumber: 'rawat_jalan',
+              tanggal_awal: '2026-10-01',
+              tanggal_akhir: '2026-10-06',
+              jumlah_baru: 670,
+              jumlah_dilewati: 0,
+              jumlah_error: 0,
+              jumlah_sep_invalid: 1,
+              diimport_oleh: 'Rima',
+              pic: { id: 1, name: 'Rima' },
+              created_at: '2026-10-25 10:00:00',
+            },
+            {
+              import_id: 202,
+              nama_file: 'DATA_IGD.xlsx',
+              jenis_sumber: 'igd',
+              tanggal_awal: '2026-10-01',
+              tanggal_akhir: '2026-10-06',
+              jumlah_baru: 100,
+              jumlah_dilewati: 20,
+              jumlah_error: 0,
+              jumlah_sep_invalid: 5,
+              diimport_oleh: 'Rima',
+              pic: { id: 2, name: 'Yuni' },
+              created_at: '2026-10-25 10:00:00',
+            },
+          ],
+        });
+      })
+    );
+
+    renderImportPage('admin_pic');
+
+    const input = document.getElementById('file-upload') as HTMLInputElement;
+    const fileRJ = new File(['rj'], 'RAWAT_JALAN.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const fileIGD = new File(['igd'], 'DATA_IGD.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(input, { target: { files: [fileRJ, fileIGD] } });
+
+    expect(await screen.findByText('2 · Pratinjau')).toBeInTheDocument();
+
+    // Tab 1 (Rawat Jalan) tetap Rima (id: 1)
+    // Pindah ke Tab 2 (IGD) dan ubah PIC ke Yuni (id: 2)
+    const tabIGD = screen.getByText(/IGD \(120 baris\)/i);
+    await userEvent.click(tabIGD);
+    const selectIGD = await screen.findByLabelText(/PIC untuk data file ini/i);
+    await userEvent.selectOptions(selectIGD, '2');
+
+    // Ringkasan per file: "Rawat Jalan -> Rima" dan "IGD -> Yuni"
+    expect(screen.getByText('Rawat Jalan -> Rima')).toBeInTheDocument();
+    expect(screen.getByText('IGD -> Yuni')).toBeInTheDocument();
+
+    // Klik tombol konfirmasi semua
+    const confirmBtn = screen.getByRole('button', { name: /Konfirmasi semua \(2 file\)/i });
+    await userEvent.click(confirmBtn);
+
+    // Payload batch:
+    // pic_id = 1 (default Rima)
+    // pic_per_token HANYA memuat token IGD yang bernilai 2 (berbeda dari default)
+    expect(receivedPayload.pic_id).toBe(1);
+    expect(receivedPayload.preview_tokens).toEqual([
+      mockPreviewResponseRJ.preview_token,
+      mockPreviewResponseIGD.preview_token,
+    ]);
+    expect(receivedPayload.pic_per_token).toEqual({
+      [mockPreviewResponseIGD.preview_token]: 2,
+    });
+
+    // Langkah 3: menampilkan PIC penanggung jawab di kartu hasil
+    expect(await screen.findByText('Import Berhasil Diselesaikan')).toBeInTheDocument();
+    expect(screen.getAllByText(/PIC penanggung jawab:/i).length).toBeGreaterThan(0);
+  });
+
+  it('konfirmasi file tunggal mengirim pic_id yang dipilih', async () => {
+    let singlePayload: { preview_token?: string; pic_id?: number } = {};
+
+    server.use(
+      http.post('*/imports/preview', () => HttpResponse.json(mockPreviewResponseRJ)),
+      http.post('*/imports', async ({ request }) => {
+        singlePayload = (await request.json()) as typeof singlePayload;
+        return HttpResponse.json({
+          import_id: 301,
+          nama_file: 'RAWAT_JALAN.xlsx',
+          jenis_sumber: 'rawat_jalan',
+          jumlah_baru: 670,
+          jumlah_dilewati: 0,
+          pic: { id: 3, name: 'Budi' },
+          diimport_oleh: 'Rima',
+        });
+      })
+    );
+
+    renderImportPage('admin_pic');
+
+    const input = document.getElementById('file-upload') as HTMLInputElement;
+    const fileRJ = new File(['rj'], 'RAWAT_JALAN.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(input, { target: { files: [fileRJ] } });
+
+    expect(await screen.findByText('2 · Pratinjau')).toBeInTheDocument();
+
+    // Pilih Budi (id: 3)
+    const select = await screen.findByLabelText(/PIC untuk data file ini/i);
+    await userEvent.selectOptions(select, '3');
+
+    // Klik "Konfirmasi file ini"
+    const confirmSingleBtn = screen.getByRole('button', { name: /Konfirmasi file ini/i });
+    await userEvent.click(confirmSingleBtn);
+
+    expect(singlePayload).toEqual({
+      preview_token: mockPreviewResponseRJ.preview_token,
+      pic_id: 3,
+    });
+    expect(await screen.findByText('Import Berhasil Diselesaikan')).toBeInTheDocument();
+  });
+
+  it('riwayat import menampilkan kolom PIC dan dialog Hapus Import menampilkan PIC penanggung jawab', async () => {
+    server.use(
+      http.get('*/imports/101/dampak', () => {
+        return HttpResponse.json({
+          id: 101,
+          nama_file: 'RJ_OKTOBER_UJI.xlsx',
+          diimport_oleh: 'Rima',
+          tanggal_import: '2026-10-25 10:00:00',
+          status: 'aktif',
+          jumlah_kunjungan: 25,
+          tanggal_awal: '2026-10-01',
+          tanggal_akhir: '2026-10-06',
+          jumlah_sudah_diisi: 0,
+          jumlah_tergabung: 0,
+          jumlah_kelompok_terdampak: 0,
+          pic: { id: 2, name: 'Yuni' },
+        });
+      })
+    );
+
+    renderImportPage('admin_pic');
+
+    // Tabel Riwayat
+    expect(await screen.findByText('RJ_OKTOBER_UJI.xlsx')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'PIC' })).toBeInTheDocument();
+    expect(screen.getByText('Yuni')).toBeInTheDocument();
+
+    // Buka dialog hapus
+    const hapusBtn = screen.getByRole('button', { name: /Hapus data file ini/i });
+    await userEvent.click(hapusBtn);
+
+    expect(await screen.findByText('Hapus Data File Ini')).toBeInTheDocument();
+    expect(screen.getByText('PIC penanggung jawab:')).toBeInTheDocument();
+    expect(screen.getAllByText('Yuni').length).toBeGreaterThan(0);
+  });
+
+  it('menangani error 403 dan 422 dengan pesan di banner alert', async () => {
+    let mockStatus = 403;
+    let mockErrorMsg = 'Hanya Admin PIC yang dapat memilih PIC.';
+
+    server.use(
+      http.post('*/imports/preview', () => HttpResponse.json(mockPreviewResponseRJ)),
+      http.post('*/imports/batch', () => {
+        return HttpResponse.json({ message: mockErrorMsg }, { status: mockStatus });
+      })
+    );
+
+    renderImportPage('admin_pic');
+
+    const input = document.getElementById('file-upload') as HTMLInputElement;
+    const file = new File(['rj'], 'RAWAT_JALAN.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    // 1. Error 403
+    const confirmBtn = await screen.findByRole('button', {
+      name: /Konfirmasi semua \(1 file\)/i,
+    });
+    await userEvent.click(confirmBtn);
+
+    const alertBanner403 = await screen.findByRole('alert');
+    expect(alertBanner403).toHaveTextContent('Hanya Admin PIC yang dapat memilih PIC.');
+
+    // 2. Error 422
+    mockStatus = 422;
+    mockErrorMsg = 'PIC tidak ditemukan atau tidak aktif';
+    await userEvent.click(confirmBtn);
+
+    const alertBanner422 = await screen.findByRole('alert');
+    expect(alertBanner422).toHaveTextContent('PIC tidak ditemukan atau tidak aktif');
+  });
+});

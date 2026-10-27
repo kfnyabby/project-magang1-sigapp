@@ -212,6 +212,14 @@ export const HapusImportDialog: React.FC<HapusImportDialogProps> = ({
                     {formatRentangTanggal(dampak.tanggal_awal, dampak.tanggal_akhir)}
                   </span>
                 </div>
+                {(dampak.pic || batch?.pic) && (
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="text-ink-secondary">PIC penanggung jawab:</span>
+                    <span className="font-semibold text-ink">
+                      {dampak.pic?.name || batch?.pic?.name}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between items-center gap-2 border-t border-border pt-2 text-badge-bad-text font-medium">
                   <span>Dampak isian PIC:</span>
                   <span>

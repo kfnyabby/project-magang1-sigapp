@@ -233,6 +233,17 @@ export interface ImportPreviewBarisResponse {
   };
 }
 
+export interface BatchConfirmPayload {
+  preview_tokens: string[];
+  pic_id?: number;
+  pic_per_token?: Record<string, number>;
+}
+
+export interface SingleConfirmPayload {
+  preview_token: string;
+  pic_id?: number;
+}
+
 export interface BatchConfirmResultItem {
   import_id: number;
   nama_file: string;
@@ -244,6 +255,10 @@ export interface BatchConfirmResultItem {
   jumlah_error: number;
   jumlah_sep_invalid: number;
   diimport_oleh: string;
+  pic?: {
+    id: number;
+    name: string;
+  } | null;
   created_at: string;
 }
 
@@ -264,6 +279,11 @@ export interface ImportConfirmResponse {
   jumlah_baru?: number;
   jumlah_dilewati?: number;
   total_baris?: number;
+  diimport_oleh?: string;
+  pic?: {
+    id: number;
+    name: string;
+  } | null;
   pemberitahuan_rencana?: {
     jumlah_baru: number;
   };
@@ -281,6 +301,10 @@ export interface ImportHistoryItem {
   dihapus_pada?: string | null;
   dihapus_oleh?: string | null;
   diimport_oleh: string | null;
+  pic?: {
+    id: number;
+    name: string;
+  } | null;
   created_at: string;
 }
 
@@ -292,6 +316,10 @@ export interface ImportDampakResponse {
   id: number;
   nama_file: string;
   diimport_oleh: string | null;
+  pic?: {
+    id: number;
+    name: string;
+  } | null;
   tanggal_import: string;
   status: 'aktif' | 'dihapus';
   jumlah_kunjungan: number;

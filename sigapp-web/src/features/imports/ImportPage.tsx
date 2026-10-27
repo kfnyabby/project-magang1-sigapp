@@ -1,13 +1,14 @@
 import React, { useState, useRef, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { importApi } from '@/api/endpoints';
+import { importApi, masterApi } from '@/api/endpoints';
 import { queryKeys } from '@/lib/query-keys';
 import {
   ImportPreviewResponse,
   BatchConfirmResultItem,
   ImportHistoryItem,
   ImportPreviewBarisItem,
+  UserOption,
 } from '@/api/types';
 import { Badge } from '@/components/ui/Badge';
 import { SepBadge } from '@/components/ui/SepBadge';
@@ -33,9 +34,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Bell,
+  X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { GoneError, ForbiddenError, ValidationError } from '@/api/client';
+import { ApiError, GoneError, ForbiddenError, ValidationError } from '@/api/client';
 
 type ImportStep = 1 | 2 | 3;
 
@@ -280,11 +282,29 @@ export const ImportPage: React.FC = () => {
   const [activeTabIndex, setActiveTabIndex] = useState<number>(0);
   const [dragOver, setDragOver] = useState<boolean>(false);
   const [clientError, setClientError] = useState<string | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [kolomHilang, setKolomHilang] = useState<string[]>([]);
   const [selectedBatchToDelete, setSelectedBatchToDelete] = useState<ImportHistoryItem | null>(null);
 
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin_pic';
+
+  // PIC per preview token state (admin_pic can select PIC per file)
+  const [picPerToken, setPicPerToken] = useState<Record<string, number>>({});
+
+  // Query User Options for Admin PIC selection dropdown
+  const { data: userOptions = [] } = useQuery<UserOption[]>({
+    queryKey: queryKeys.master.usersOptions,
+    queryFn: () => masterApi.userOptions(),
+  });
+
+  const combinedUserOptions = useMemo(() => {
+    if (!user) return userOptions;
+    if (userOptions.some((u) => u.id === user.id)) {
+      return userOptions;
+    }
+    return [{ id: user.id, name: user.name }, ...userOptions];
+  }, [userOptions, user]);
 
   // Batch Confirm Results
   const [batchResults, setBatchResults] = useState<BatchConfirmResultItem[]>([]);
@@ -310,7 +330,15 @@ export const ImportPage: React.FC = () => {
       setActiveTabIndex(0);
       setStep(2);
       setClientError(null);
+      setConfirmError(null);
       setKolomHilang([]);
+      const initialMap: Record<string, number> = {};
+      if (user?.id) {
+        items.forEach((item) => {
+          initialMap[item.preview.preview_token] = user.id;
+        });
+      }
+      setPicPerToken(initialMap);
     },
     onError: (err: unknown) => {
       if (err instanceof ValidationError) {
@@ -337,12 +365,21 @@ export const ImportPage: React.FC = () => {
 
   // Batch Confirm Mutation
   const batchConfirmMutation = useMutation({
-    mutationFn: (tokens: string[]) => importApi.batchConfirm(tokens),
+    mutationFn: (payload: {
+      tokens: string[];
+      pic_id?: number;
+      pic_per_token?: Record<string, number>;
+    }) =>
+      importApi.batchConfirm(payload.tokens, {
+        pic_id: payload.pic_id,
+        pic_per_token: payload.pic_per_token,
+      }),
     onSuccess: (response) => {
       setBatchResults(response.data);
       const matchCount = response.pemberitahuan_rencana?.jumlah_baru ?? 0;
       setPemberitahuanBaruCount(matchCount);
       setStep(3);
+      setConfirmError(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.imports.history });
       queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
       queryClient.invalidateQueries({ queryKey: queryKeys.pemberitahuan.all });
@@ -353,24 +390,79 @@ export const ImportPage: React.FC = () => {
       );
     },
     onError: (err: unknown) => {
-      if (err instanceof GoneError) {
+      if (err instanceof GoneError || (err instanceof ApiError && err.status === 410)) {
+        setConfirmError('Pratinjau import telah kedaluwarsa. Silakan upload ulang file.');
         toast.error(
           'Pratinjau import telah kedaluwarsa. Silakan upload ulang file.',
           'Pratinjau Kedaluwarsa'
         );
         handleReset();
-      } else if (err instanceof ForbiddenError) {
-        toast.error('Pratinjau ini milik pengguna lain.', 'Akses Ditolak');
-      } else if (err instanceof ValidationError) {
-        toast.error(err.message, 'Validasi Gagal');
+      } else if (err instanceof ForbiddenError || (err instanceof ApiError && err.status === 403)) {
+        const msg = err instanceof ApiError ? err.message : 'Hanya Admin PIC yang dapat memilih PIC.';
+        setConfirmError(msg);
+      } else if (err instanceof ValidationError || (err instanceof ApiError && err.status === 422)) {
+        const msg = err instanceof ApiError ? err.message : 'Validasi gagal.';
+        setConfirmError(msg);
       } else {
-        toast.error('Gagal mengonfirmasi import data.', 'Kesalahan');
+        const msg = err instanceof Error ? err.message : 'Gagal mengonfirmasi import data.';
+        setConfirmError(msg);
+        toast.error(msg, 'Kesalahan');
+      }
+    },
+  });
+
+  // Single Confirm Mutation
+  const confirmSingleMutation = useMutation({
+    mutationFn: ({ token, pic_id }: { token: string; pic_id?: number }) =>
+      importApi.confirm(token, pic_id),
+    onSuccess: (response) => {
+      const activeFile = previewFiles[activeTabIndex];
+      const resultItem: BatchConfirmResultItem = {
+        import_id: response.import_id || response.batch_id || 0,
+        nama_file: response.nama_file || activeFile?.file.name || 'file.xlsx',
+        jenis_sumber: response.jenis_sumber || activeFile?.preview.jenis_sumber || 'umum',
+        tanggal_awal: null,
+        tanggal_akhir: null,
+        jumlah_baru: response.jumlah_baru ?? response.baris_diimport ?? 0,
+        jumlah_dilewati: response.jumlah_dilewati ?? response.baris_dilewati ?? 0,
+        jumlah_error: 0,
+        jumlah_sep_invalid: 0,
+        diimport_oleh: response.diimport_oleh || user?.name || '',
+        pic: response.pic ?? null,
+        created_at: new Date().toISOString(),
+      };
+      setBatchResults([resultItem]);
+      const matchCount = response.pemberitahuan_rencana?.jumlah_baru ?? 0;
+      setPemberitahuanBaruCount(matchCount);
+      setStep(3);
+      setConfirmError(null);
+      queryClient.invalidateQueries({ queryKey: queryKeys.imports.history });
+      queryClient.invalidateQueries({ queryKey: queryKeys.kunjungan.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.pemberitahuan.all });
+      toast.success('File berhasil diimport ke sistem.', 'Import Berhasil');
+    },
+    onError: (err: unknown) => {
+      if (err instanceof GoneError || (err instanceof ApiError && err.status === 410)) {
+        setConfirmError('Pratinjau import telah kedaluwarsa. Silakan upload ulang file.');
+        toast.error('Pratinjau import telah kedaluwarsa. Silakan upload ulang file.', 'Pratinjau Kedaluwarsa');
+        handleReset();
+      } else if (err instanceof ForbiddenError || (err instanceof ApiError && err.status === 403)) {
+        const msg = err instanceof ApiError ? err.message : 'Hanya Admin PIC yang dapat memilih PIC.';
+        setConfirmError(msg);
+      } else if (err instanceof ValidationError || (err instanceof ApiError && err.status === 422)) {
+        const msg = err instanceof ApiError ? err.message : 'Validasi gagal.';
+        setConfirmError(msg);
+      } else {
+        const msg = err instanceof Error ? err.message : 'Gagal mengonfirmasi import data.';
+        setConfirmError(msg);
+        toast.error(msg, 'Kesalahan');
       }
     },
   });
 
   const validateAndUpload = (files: File[]) => {
     setClientError(null);
+    setConfirmError(null);
     setKolomHilang([]);
 
     if (files.length === 0) return;
@@ -421,17 +513,56 @@ export const ImportPage: React.FC = () => {
     setBatchResults([]);
     setPemberitahuanBaruCount(0);
     setClientError(null);
+    setConfirmError(null);
     setKolomHilang([]);
+    setPicPerToken({});
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   };
 
+  const handleApplyToAllTabs = () => {
+    if (!activePreview) return;
+    const currentActivePicId = picPerToken[activePreview.preview_token] ?? user?.id ?? 0;
+    const newMap: Record<string, number> = {};
+    previewFiles.forEach((p) => {
+      newMap[p.preview.preview_token] = currentActivePicId;
+    });
+    setPicPerToken(newMap);
+    toast.success('PIC berhasil disalin ke semua file.', 'Berhasil');
+  };
+
   const handleConfirmAll = () => {
+    setConfirmError(null);
     const tokens = previewFiles.map((p) => p.preview.preview_token);
-    if (tokens.length > 0) {
-      batchConfirmMutation.mutate(tokens);
-    }
+    if (tokens.length === 0) return;
+
+    const defaultPicId = user?.id;
+    const picPerTokenPayload: Record<string, number> = {};
+
+    previewFiles.forEach((p) => {
+      const token = p.preview.preview_token;
+      const chosenPic = picPerToken[token] ?? defaultPicId;
+      if (chosenPic && chosenPic !== defaultPicId) {
+        picPerTokenPayload[token] = chosenPic;
+      }
+    });
+
+    batchConfirmMutation.mutate({
+      tokens,
+      pic_id: defaultPicId,
+      pic_per_token: picPerTokenPayload,
+    });
+  };
+
+  const handleConfirmSingle = () => {
+    if (!activePreview) return;
+    setConfirmError(null);
+    const currentActivePicId = picPerToken[activePreview.preview_token] ?? user?.id;
+    confirmSingleMutation.mutate({
+      token: activePreview.preview_token,
+      pic_id: currentActivePicId,
+    });
   };
 
   // Warning bila dua file bertipe sama
@@ -596,6 +727,27 @@ export const ImportPage: React.FC = () => {
             </div>
           )}
 
+          {/* Banner Error Konfirmasi (403, 422, dll) */}
+          {confirmError && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-card bg-badge-bad-bg border border-badge-bad-text/30 text-badge-bad-text text-xs flex items-center justify-between gap-2 font-medium"
+            >
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 text-badge-bad-text" />
+                <span>{confirmError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmError(null)}
+                className="text-badge-bad-text hover:opacity-80 p-0.5"
+                aria-label="Tutup pesan error"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Tab Bar Jenis Sumber File */}
           <div className="flex border-b border-border gap-1 overflow-x-auto">
             {previewFiles.map((item, idx) => {
@@ -620,25 +772,87 @@ export const ImportPage: React.FC = () => {
             })}
           </div>
 
-          {/* Active File Info Bar */}
-          <div className="bg-white rounded-card border border-border px-5 py-3 flex items-center justify-between shadow-sm text-xs">
-            <div className="flex items-center gap-2 font-medium text-ink">
-              <FileSpreadsheet className="w-4 h-4 text-teal" />
-              <span className="font-semibold">{activeItem.file.name}</span>
-              <span className="text-ink-secondary">·</span>
-              <span className="text-ink-secondary">
-                {formatAngka(activePreview.total_baris)} baris terbaca
-              </span>
-              <span className="text-ink-secondary">·</span>
-              <Badge variant="blue">{formatJenisSumber(activePreview.jenis_sumber)}</Badge>
+          {/* Active File Info Bar & PIC Configuration */}
+          <div className="bg-white rounded-card border border-border px-5 py-3.5 space-y-3 shadow-sm text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 font-medium text-ink">
+                <FileSpreadsheet className="w-4 h-4 text-teal" />
+                <span className="font-semibold">{activeItem.file.name}</span>
+                <span className="text-ink-secondary">·</span>
+                <span className="text-ink-secondary">
+                  {formatAngka(activePreview.total_baris)} baris terbaca
+                </span>
+                <span className="text-ink-secondary">·</span>
+                <Badge variant="blue">{formatJenisSumber(activePreview.jenis_sumber)}</Badge>
+              </div>
+              <button
+                type="button"
+                onClick={handleReset}
+                className="text-teal hover:text-teal-hover font-semibold hover:underline"
+              >
+                Ganti file
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={handleReset}
-              className="text-teal hover:text-teal-hover font-semibold hover:underline"
-            >
-              Ganti file
-            </button>
+
+            {/* PIC Selector / Read-only text */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-border/60">
+              {isAdmin ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <label
+                    htmlFor={`pic-select-${activePreview.preview_token}`}
+                    className="font-semibold text-ink"
+                  >
+                    PIC untuk data file ini
+                  </label>
+                  <select
+                    id={`pic-select-${activePreview.preview_token}`}
+                    aria-label="PIC untuk data file ini"
+                    value={picPerToken[activePreview.preview_token] ?? user?.id ?? ''}
+                    onChange={(e) => {
+                      const newPicId = Number(e.target.value);
+                      setPicPerToken((prev) => ({
+                        ...prev,
+                        [activePreview.preview_token]: newPicId,
+                      }));
+                    }}
+                    className="px-3 py-1.5 bg-white border border-border rounded-control text-ink text-xs font-medium focus:outline-none focus:ring-1 focus:ring-teal"
+                  >
+                    {combinedUserOptions.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </select>
+                  {previewFiles.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleApplyToAllTabs}
+                      className="px-3 py-1.5 bg-surface hover:bg-surface-tableHeader border border-border text-ink text-xs font-medium rounded-control transition-colors shadow-sm"
+                    >
+                      Terapkan ke semua file
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 text-ink">
+                  <span className="font-medium text-ink-secondary">PIC: {user?.name || 'Anda'}</span>
+                </div>
+              )}
+
+              {previewFiles.length === 1 && (
+                <button
+                  type="button"
+                  onClick={handleConfirmSingle}
+                  disabled={activePreview.baris_baru === 0 || confirmSingleMutation.isPending}
+                  className="px-3.5 py-1.5 bg-teal hover:bg-teal-hover active:bg-teal text-white text-xs font-semibold rounded-control shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                >
+                  {confirmSingleMutation.isPending && (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  Konfirmasi file ini
+                </button>
+              )}
+            </div>
           </div>
 
           {/* 6 Kartu Angka Metrik */}
@@ -745,6 +959,25 @@ export const ImportPage: React.FC = () => {
 
           {/* Tabel Pratinjau Lengkap GET /imports/preview/{token}/baris */}
           <ImportPreviewTable token={activePreview.preview_token} />
+
+          {/* Ringkasan Singkat per File Sebelum Konfirmasi */}
+          <div className="bg-white rounded-card border border-border p-3.5 shadow-sm text-xs space-y-1.5">
+            <div className="font-semibold text-ink">Ringkasan Penanggung Jawab (PIC):</div>
+            <div className="flex flex-wrap items-center gap-2 text-ink">
+              {previewFiles.map((item, idx) => {
+                const token = item.preview.preview_token;
+                const targetPicId = picPerToken[token] ?? user?.id;
+                const foundPic = combinedUserOptions.find((u) => u.id === targetPicId);
+                const targetPicName = foundPic?.name ?? (targetPicId === user?.id ? user?.name : undefined) ?? '—';
+                const jenis = formatJenisSumber(item.preview.jenis_sumber);
+                return (
+                  <Badge key={idx} variant="blue">
+                    {`${jenis} -> ${targetPicName}`}
+                  </Badge>
+                );
+              })}
+            </div>
+          </div>
 
           {/* Bottom Bar: Tombol Konfirmasi Batch */}
           <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
@@ -855,6 +1088,12 @@ export const ImportPage: React.FC = () => {
                     </span>
                   </div>
                 </div>
+
+                {result.pic && (
+                  <div className="text-[11px] text-ink-secondary pt-0.5">
+                    PIC penanggung jawab: <span className="font-semibold text-ink">{result.pic.name}</span>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -905,6 +1144,7 @@ export const ImportPage: React.FC = () => {
                   <th className="py-3 px-4 whitespace-nowrap">RENTANG TANGGAL</th>
                   <th className="py-3 px-4 whitespace-nowrap">JUMLAH</th>
                   <th className="py-3 px-4 whitespace-nowrap">STATUS</th>
+                  <th className="py-3 px-4 whitespace-nowrap">PIC</th>
                   <th className="py-3 px-4 whitespace-nowrap">DIIMPORT OLEH</th>
                   <th className="py-3 px-4 whitespace-nowrap">TANGGAL IMPORT</th>
                   <th className="py-3 px-4 whitespace-nowrap text-right">AKSI</th>
@@ -945,6 +1185,9 @@ export const ImportPage: React.FC = () => {
                         ) : (
                           <Badge variant="ok">Aktif</Badge>
                         )}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap text-ink font-medium">
+                        {batch.pic?.name || '—'}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap text-ink font-medium">{batch.diimport_oleh || '—'}</td>
                       <td className="py-3 px-4 whitespace-nowrap text-ink-secondary">

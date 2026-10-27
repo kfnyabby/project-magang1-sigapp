@@ -147,14 +147,22 @@ export const importApi = {
     const qs = buildQueryString(params as Record<string, unknown>);
     return apiClient.get<ImportPreviewBarisResponse>(`/imports/preview/${token}/baris${qs}`);
   },
-  confirm: (previewToken: string): Promise<ImportConfirmResponse> => {
+  confirm: (previewToken: string, picId?: number): Promise<ImportConfirmResponse> => {
     return apiClient.post<ImportConfirmResponse>('/imports', {
       preview_token: previewToken,
+      ...(picId !== undefined ? { pic_id: picId } : {}),
     });
   },
-  batchConfirm: (previewTokens: string[]): Promise<BatchConfirmResponse> => {
+  batchConfirm: (
+    previewTokens: string[],
+    options?: { pic_id?: number; pic_per_token?: Record<string, number> }
+  ): Promise<BatchConfirmResponse> => {
     return apiClient.post<BatchConfirmResponse>('/imports/batch', {
       preview_tokens: previewTokens,
+      ...(options?.pic_id !== undefined ? { pic_id: options.pic_id } : {}),
+      ...(options?.pic_per_token && Object.keys(options.pic_per_token).length > 0
+        ? { pic_per_token: options.pic_per_token }
+        : {}),
     });
   },
   history: async (): Promise<ImportHistoryItem[]> => {
