@@ -6,9 +6,11 @@ use App\Models\AuditLog;
 use App\Models\ImportBatch;
 use App\Models\JenisLayanan;
 use App\Models\Kunjungan;
+use App\Models\User;
 use App\Services\NuhaImportService;
 use App\Support\SepClassifier;
 use Exception;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -18,6 +20,31 @@ use Illuminate\Support\Str;
 class ImportController extends Controller
 {
     public function __construct(protected NuhaImportService $importService) {}
+
+    /**
+     * Validasi dan tentukan user PIC yang dipilih.
+     */
+    protected function resolvePicUser(?int $picId, User $currentUser): User
+    {
+        if ($picId === null) {
+            return $currentUser;
+        }
+
+        $targetUser = User::find($picId);
+        if (! $targetUser || ! $targetUser->is_active) {
+            throw new HttpResponseException(
+                response()->json(['message' => 'PIC tidak ditemukan atau tidak aktif.'], 422)
+            );
+        }
+
+        if ($currentUser->role !== 'admin_pic' && (int) $targetUser->id !== (int) $currentUser->id) {
+            throw new HttpResponseException(
+                response()->json(['message' => 'Hanya Admin PIC yang dapat memilih PIC.'], 403)
+            );
+        }
+
+        return $targetUser;
+    }
 
     /**
      * Preview NUHA export file upload.
@@ -273,6 +300,7 @@ class ImportController extends Controller
     {
         $validated = $request->validate([
             'preview_token' => ['required', 'string'],
+            'pic_id' => ['nullable', 'integer'],
         ]);
 
         $previewToken = $validated['preview_token'];
@@ -292,8 +320,13 @@ class ImportController extends Controller
             ], 403);
         }
 
+        $targetPicId = $request->has('pic_id') && $request->input('pic_id') !== null
+            ? (int) $request->input('pic_id')
+            : null;
+        $targetPic = $this->resolvePicUser($targetPicId, $currentUser);
+
         try {
-            $batch = DB::transaction(function () use ($previewData, $currentUser) {
+            $batch = DB::transaction(function () use ($previewData, $currentUser, $targetPic) {
                 // 1. Buat master jenis layanan baru jika belum ada
                 $existingMap = [];
                 foreach (JenisLayanan::all() as $jl) {
@@ -385,7 +418,7 @@ class ImportController extends Controller
                         'sep_jenis' => $row['sep_jenis'],
                         'jenis_layanan_id' => $jenisLayananId,
                         'diinput_oleh_id' => $currentUser->id,
-                        'pic_id' => $currentUser->id,
+                        'pic_id' => $targetPic->id,
                         'version' => 1,
                         'import_batch_id' => null,
                         'detail_json' => ! empty($detail) ? json_encode($detail) : null,
@@ -415,6 +448,7 @@ class ImportController extends Controller
                     'jumlah_error' => $previewData['baris_error'] ?? 0,
                     'jumlah_sep_invalid' => $previewData['sep']['tidak_valid'] ?? 0,
                     'diimport_oleh_id' => $currentUser->id,
+                    'pic_id' => $targetPic->id,
                 ]);
 
                 if (! empty($newRowsToInsert)) {
@@ -439,6 +473,7 @@ class ImportController extends Controller
                         'jenis_sumber' => $importBatch->jenis_sumber,
                         'jumlah_baru' => $insertedCount,
                         'jumlah_dilewati' => $skippedCount,
+                        'pic_id' => $targetPic->id,
                     ],
                 ]);
 
@@ -470,6 +505,10 @@ class ImportController extends Controller
             'jumlah_error' => $batch->jumlah_error,
             'jumlah_sep_invalid' => $batch->jumlah_sep_invalid,
             'diimport_oleh' => $currentUser->name,
+            'pic' => [
+                'id' => $targetPic->id,
+                'name' => $targetPic->name,
+            ],
             'created_at' => $batch->created_at->format('Y-m-d H:i:s'),
             'pemberitahuan_rencana' => [
                 'jumlah_baru' => $jumlahPemberitahuanBaru,
@@ -485,6 +524,9 @@ class ImportController extends Controller
         $request->validate([
             'preview_tokens' => ['required', 'array', 'min:1', 'max:6'],
             'preview_tokens.*' => ['required', 'string'],
+            'pic_id' => ['nullable', 'integer'],
+            'pic_per_token' => ['nullable', 'array'],
+            'pic_per_token.*' => ['nullable', 'integer'],
         ], [
             'preview_tokens.required' => 'Daftar preview token wajib diisi.',
             'preview_tokens.array' => 'Daftar preview token harus berupa array.',
@@ -494,6 +536,34 @@ class ImportController extends Controller
 
         $tokens = $request->input('preview_tokens');
         $currentUser = $request->user();
+
+        // Validasi pic_per_token: semua key harus ada di preview_tokens
+        $picPerTokenInput = $request->input('pic_per_token');
+        if (is_array($picPerTokenInput)) {
+            foreach (array_keys($picPerTokenInput) as $tKey) {
+                if (! in_array((string) $tKey, $tokens, true)) {
+                    return response()->json([
+                        'message' => 'Token pada pic_per_token tidak ditemukan dalam daftar preview token.',
+                    ], 422);
+                }
+            }
+        }
+
+        // Resolusi PIC default dan per token
+        $defaultPicId = $request->has('pic_id') && $request->input('pic_id') !== null
+            ? (int) $request->input('pic_id')
+            : null;
+        $defaultPic = $this->resolvePicUser($defaultPicId, $currentUser);
+
+        $picPerTokenUsers = [];
+        if (is_array($picPerTokenInput)) {
+            foreach ($picPerTokenInput as $tKey => $pId) {
+                if ($pId !== null) {
+                    $picPerTokenUsers[(string) $tKey] = $this->resolvePicUser((int) $pId, $currentUser);
+                }
+            }
+        }
+
         $previewDataList = [];
 
         foreach ($tokens as $token) {
@@ -512,7 +582,7 @@ class ImportController extends Controller
         }
 
         try {
-            $batchResults = DB::transaction(function () use ($previewDataList, $currentUser) {
+            $batchResults = DB::transaction(function () use ($previewDataList, $currentUser, $defaultPic, $picPerTokenUsers) {
                 // 1. Master jenis layanan baru dari seluruh file
                 $existingMap = [];
                 foreach (JenisLayanan::all() as $jl) {
@@ -561,6 +631,11 @@ class ImportController extends Controller
                 $results = [];
 
                 foreach ($previewDataList as $previewData) {
+                    $fileToken = $previewData['preview_token'] ?? null;
+                    $targetPic = ($fileToken && isset($picPerTokenUsers[$fileToken]))
+                        ? $picPerTokenUsers[$fileToken]
+                        : $defaultPic;
+
                     $insertedCount = 0;
                     $skippedCount = 0;
                     $newRowsToInsert = [];
@@ -615,7 +690,7 @@ class ImportController extends Controller
                             'sep_jenis' => $row['sep_jenis'],
                             'jenis_layanan_id' => $jenisLayananId,
                             'diinput_oleh_id' => $currentUser->id,
-                            'pic_id' => $currentUser->id,
+                            'pic_id' => $targetPic->id,
                             'version' => 1,
                             'import_batch_id' => null,
                             'detail_json' => ! empty($detail) ? json_encode($detail) : null,
@@ -644,6 +719,7 @@ class ImportController extends Controller
                         'jumlah_error' => $previewData['baris_error'] ?? 0,
                         'jumlah_sep_invalid' => $previewData['sep']['tidak_valid'] ?? 0,
                         'diimport_oleh_id' => $currentUser->id,
+                        'pic_id' => $targetPic->id,
                     ]);
 
                     if (! empty($newRowsToInsert)) {
@@ -668,6 +744,7 @@ class ImportController extends Controller
                             'jenis_sumber' => $importBatch->jenis_sumber,
                             'jumlah_baru' => $insertedCount,
                             'jumlah_dilewati' => $skippedCount,
+                            'pic_id' => $targetPic->id,
                         ],
                     ]);
 
@@ -682,6 +759,10 @@ class ImportController extends Controller
                         'jumlah_error' => $importBatch->jumlah_error,
                         'jumlah_sep_invalid' => $importBatch->jumlah_sep_invalid,
                         'diimport_oleh' => $currentUser->name,
+                        'pic' => [
+                            'id' => $targetPic->id,
+                            'name' => $targetPic->name,
+                        ],
                         'created_at' => $importBatch->created_at->format('Y-m-d H:i:s'),
                     ];
                 }
@@ -728,6 +809,7 @@ class ImportController extends Controller
         $history = ImportBatch::with([
             'diimportOleh:id,name',
             'dihapusOleh:id,name',
+            'pic:id,name',
         ])
             ->orderBy('id', 'desc')
             ->get()
@@ -743,6 +825,10 @@ class ImportController extends Controller
                 'dihapus_pada' => $b->dihapus_pada?->format('Y-m-d H:i:s'),
                 'dihapus_oleh' => $b->dihapusOleh ? $b->dihapusOleh->name : null,
                 'diimport_oleh' => $b->diimportOleh ? $b->diimportOleh->name : null,
+                'pic' => $b->pic ? [
+                    'id' => $b->pic->id,
+                    'name' => $b->pic->name,
+                ] : null,
                 'created_at' => $b->created_at->toDateTimeString(),
             ]);
 
@@ -756,7 +842,7 @@ class ImportController extends Controller
      */
     public function dampak(int $id): JsonResponse
     {
-        $batch = ImportBatch::with('diimportOleh:id,name')->find($id);
+        $batch = ImportBatch::with(['diimportOleh:id,name', 'pic:id,name'])->find($id);
 
         if (! $batch) {
             return response()->json([
@@ -816,6 +902,7 @@ class ImportController extends Controller
             'id' => $batch->id,
             'nama_file' => $batch->nama_file,
             'diimport_oleh' => $batch->diimportOleh ? $batch->diimportOleh->name : null,
+            'pic' => $batch->pic ? ['id' => $batch->pic->id, 'name' => $batch->pic->name] : null,
             'tanggal_import' => $batch->created_at->format('Y-m-d H:i:s'),
             'status' => $batch->dihapus_pada ? 'dihapus' : 'aktif',
             'jumlah_kunjungan' => $jumlahKunjungan,

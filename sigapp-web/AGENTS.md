@@ -65,6 +65,9 @@ src/lib (format, auth, query-keys), src/routes. Satu fitur = satu folder berisi 
 - Konfirmasi semua file sekaligus lewat POST /imports/batch. Tangani 410 (kedaluwarsa), 403 (pratinjau milik pengguna lain),
   422 (kolom/format tidak sesuai).
 - Baris berstatus ditolak_asuransi dan error tampil dengan alasan dan tidak ikut disimpan.
+- PIC data import: default = user yang mengunggah. Admin PIC dapat memilih PIC per file (pic_id dan pic_per_token pada
+  POST /imports/batch; pic_id pada POST /imports). Hanya user aktif; PIC biasa selalu dirinya (backend menolak selainnya, 403).
+  diinput_oleh_id tetap pengunggah. Baris yang dilewati (sudah ada) tidak berubah PIC-nya.
 
 ## Aturan bisnis yang harus tampak di UI
 - Kunjungan berperan_gabung = 'digabung': kategori, sub-kategori, status klaim DIKUNCI ("Ubah melalui kelompok tagihan").

@@ -99,8 +99,9 @@ Semua endpoint dilindungi oleh `auth:sanctum` dan middleware `EnsureUserIsActive
 | **POST** | `/api/master/{resource}` | Admin PIC | Tambah data master baru |
 | **PATCH** | `/api/master/{resource}/{id}` | Admin PIC | Perbarui data master (item sistem dilindungi dari perubahan nama/nonaktif) |
 | **POST** | `/api/imports/preview` | Login (Aktif) | Unggah file XLSX/CSV NUHA untuk pratinjau metriks dan anomali |
-| **POST** | `/api/imports` | Login (Aktif) | Konfirmasi penyimpanan data kunjungan hasil pratinjau |
-| **GET** | `/api/imports` | Login (Aktif) | Riwayat batch import berkas SIMRS (termasuk status aktif/dihapus dan rentang tanggal) |
+| **POST** | `/api/imports` | Login (Aktif) | Konfirmasi penyimpanan data kunjungan hasil pratinjau (mendukung pemilihan `pic_id` oleh Admin PIC) |
+| **POST** | `/api/imports/batch` | Login (Aktif) | Konfirmasi batch banyak berkas dalam satu transaksi atomik (mendukung `pic_id` default dan `pic_per_token`) |
+| **GET** | `/api/imports` | Login (Aktif) | Riwayat batch import berkas SIMRS (termasuk status aktif/dihapus, rentang tanggal, dan info `pic`) |
 | **GET** | `/api/imports/{id}/dampak` | Admin PIC | Hitung dampak penghapusan batch import (jumlah kunjungan, data terisi, dan kelompok terdampak) |
 | **DELETE** | `/api/imports/{id}` | Admin PIC | Hapus data kunjungan milik file import tertentu dengan opsi penguraian kelompok tagihan |
 | **GET** | `/api/kunjungan` | Login (Aktif) | Daftar kunjungan dengan filter lengkap (termasuk `import_batch_id`), optimasi Eager Loading, dan pagination |

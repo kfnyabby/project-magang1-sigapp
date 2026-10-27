@@ -43,6 +43,11 @@ Dokumen acuan: docs/PRD_SIGAPP_v2.docx (jika ada). Frontend ada di sigapp-web/ (
   POST /imports/batch dalam satu transaksi, satu import_batch per file.
 - detail_json menyimpan keterangan (atau catatan), tindak_lanjut_igd, keterangan_klaim, flag eklaim (boolean),
   dan poli_asal (khusus IGD). Jangan menyimpan nama/username validator.
+- PIC data import: default = user yang mengunggah. Admin PIC dapat memilih PIC per file (pic_id dan pic_per_token pada
+  POST /imports/batch; pic_id pada POST /imports). Hanya user aktif; PIC biasa selalu dirinya (backend menolak selainnya, 403).
+  diinput_oleh_id tetap pengunggah. Baris yang dilewati (sudah ada) tidak berubah PIC-nya.
+  PIC tersimpan di kunjungan.pic_id dan import_batches.pic_id. Respons confirm, batch, dan riwayat memuat pic {id, name}.
+  Audit log import mencatat pic_id terpilih.
 
 ## Aturan bisnis (PRD v2)
 - 7 kategori awal: Fragmentasi, Kunjungan Berulang, Laporan Tindakan, Pre Kemoterapi, Pre Operasi,

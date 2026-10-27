@@ -22,6 +22,7 @@ class ImportBatch extends Model
         'jumlah_error',
         'jumlah_sep_invalid',
         'diimport_oleh_id',
+        'pic_id',
         'dihapus_pada',
         'dihapus_oleh_id',
         'jumlah_dihapus',
@@ -36,11 +37,17 @@ class ImportBatch extends Model
         'jumlah_error' => 'integer',
         'jumlah_sep_invalid' => 'integer',
         'jumlah_dihapus' => 'integer',
+        'pic_id' => 'integer',
     ];
 
     public function diimportOleh(): BelongsTo
     {
         return $this->belongsTo(User::class, 'diimport_oleh_id');
+    }
+
+    public function pic(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'pic_id');
     }
 
     public function dihapusOleh(): BelongsTo
