@@ -26,6 +26,15 @@ describe('LoginPage', () => {
     sessionStorage.clear();
   });
 
+  it('menampilkan gambar gedung RS Semen Gresik sebagai latar belakang halaman login', () => {
+    renderLoginPage();
+
+    const container = screen.getByTestId('login-page-container');
+    expect(container).toHaveStyle({
+      backgroundImage: "url('/gedung-rssg.svg')",
+    });
+  });
+
   it('menampilkan validasi saat field kosong disubmit', async () => {
     renderLoginPage();
 

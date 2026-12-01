@@ -65,8 +65,17 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-surface flex flex-col justify-center items-center px-4 py-12">
-      <div className="w-full max-w-sm bg-white rounded-card border border-border shadow-sm p-8">
+    <div
+      data-testid="login-page-container"
+      className="relative min-h-screen bg-sidebar bg-cover bg-center bg-no-repeat flex flex-col justify-center items-center px-4 py-12"
+      style={{ backgroundImage: "url('/gedung-rssg.svg')" }}
+    >
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-gradient-to-b from-sidebar/45 via-sidebar/55 to-sidebar/70"
+      />
+
+      <div className="relative z-10 w-full max-w-sm bg-white/95 backdrop-blur-sm rounded-card border border-border shadow-lg p-8">
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-12 h-12 rounded-card bg-sidebar text-white mb-3 shadow-sm">
             <span className="font-bold text-lg tracking-wider">SG</span>
@@ -158,7 +167,7 @@ export const LoginPage: React.FC = () => {
         </form>
       </div>
 
-      <p className="mt-6 text-center text-xs text-ink-secondary">
+      <p className="relative z-10 mt-6 text-center text-xs text-white/90 drop-shadow-sm">
         Jaringan Internal RS Semen Gresik
       </p>
     </div>
