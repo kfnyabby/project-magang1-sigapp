@@ -77,9 +77,11 @@ export const LoginPage: React.FC = () => {
 
       <div className="relative z-10 w-full max-w-sm bg-white/95 backdrop-blur-sm rounded-card border border-border shadow-lg p-8">
         <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-card bg-sidebar text-white mb-3 shadow-sm">
-            <span className="font-bold text-lg tracking-wider">SG</span>
-          </div>
+          <img
+            src="/logo-rssg.webp"
+            alt="Logo RS Semen Gresik"
+            className="mx-auto w-16 h-16 object-contain mb-3"
+          />
           <h1 className="text-xl font-bold text-ink">SIGAPP</h1>
           <p className="text-xs text-ink-secondary mt-1">
             Sistem Garap Potensi Pending · RS Semen Gresik
