@@ -38,6 +38,9 @@ describe('AppLayout Sidebar', () => {
   it('menampilkan menu umum dan menyembunyikan grup admin untuk peran pic', () => {
     renderLayout({ id: 1, name: 'Rima PIC', role: 'pic' });
 
+    const logo = screen.getByAltText('Logo RS Semen Gresik');
+    expect(logo).toBeInTheDocument();
+    expect(logo).toHaveAttribute('src', '/logo-rssg.webp');
     expect(screen.getByText('SIGAPP')).toBeInTheDocument();
     expect(screen.getByText('RS Semen Gresik')).toBeInTheDocument();
 

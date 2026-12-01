@@ -62,13 +62,20 @@ export const AppLayout: React.FC = () => {
         aria-label="Navigasi Utama"
       >
         {/* Header Logo */}
-        <div className="px-5 pt-6 pb-5">
-          <h1 className="text-white font-bold text-base tracking-wide leading-none">
-            SIGAPP
-          </h1>
-          <p className="text-[#8FA5A4] text-xs mt-1.5 font-normal">
-            RS Semen Gresik
-          </p>
+        <div className="px-5 pt-6 pb-5 flex items-center gap-3">
+          <img
+            src="/logo-rssg.webp"
+            alt="Logo RS Semen Gresik"
+            className="w-9 h-9 object-contain flex-shrink-0"
+          />
+          <div className="min-w-0">
+            <h1 className="text-white font-bold text-base tracking-wide leading-none">
+              SIGAPP
+            </h1>
+            <p className="text-[#8FA5A4] text-xs mt-1.5 font-normal truncate">
+              RS Semen Gresik
+            </p>
+          </div>
         </div>
 
         {/* Menu Items */}
